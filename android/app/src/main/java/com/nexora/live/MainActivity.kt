@@ -52,6 +52,7 @@ class MainActivity : Activity(), WebBridge.Host {
   private lateinit var effects: VideoEffects
   private lateinit var recorder: Recorder
   private lateinit var music: MusicLibrary
+  private lateinit var facebook: FacebookConnect
   private var projection: MediaProjection? = null
   /** Between the user's "Start now" for screen cast and the screen actually being used. */
   private var screenStarting = false
@@ -94,6 +95,7 @@ class MainActivity : Activity(), WebBridge.Host {
     controls = CameraControls(this, controller.stream)
     recorder = Recorder(this, controller.stream, onChange = ::pushState, onToast = ::pushToast)
     music = MusicLibrary(this)
+    facebook = FacebookConnect(this, onChange = ::pushState, onToast = ::pushToast)
     controller.music.volume = music.volume / 100f
     controller.music.loop = music.loop
 
@@ -180,6 +182,7 @@ class MainActivity : Activity(), WebBridge.Host {
   override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
     @Suppress("DEPRECATION")
     super.onActivityResult(requestCode, resultCode, data)
+    if (facebook.onActivityResult(requestCode, resultCode, data)) return
     when (requestCode) {
       REQ_FILE -> {
         fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data))
@@ -197,6 +200,7 @@ class MainActivity : Activity(), WebBridge.Host {
       runCatching { p.stop() }
     }
     recorder.release()
+    facebook.release()
     if (serviceOn) LiveService.stop(this)
     updater.release()
     controller.release()
@@ -445,7 +449,11 @@ class MainActivity : Activity(), WebBridge.Host {
   // ---------------------------------------------------------------- native -> web
 
   private fun pushState() {
-    main.post { syncService() }
+    main.post {
+      syncService()
+      // A Facebook live video made by Go Live ends on Facebook when our stream stops or fails.
+      if (facebook.hasLive && (controller.status == "idle" || controller.status == "error")) facebook.end()
+    }
     sendEvent(JSONObject().put("type", "state").put("state", JSONObject(stateJson())))
   }
 
@@ -485,6 +493,7 @@ class MainActivity : Activity(), WebBridge.Host {
     )
     .put("videoSource", controller.videoSourceName)
     .put("music", musicJson())
+    .put("facebook", facebook.toJson())
     .put("recording", recorder.recording)
     .put("recordingSince", recorder.since)
     .put("cameraControls", controls.toJson())
@@ -521,6 +530,30 @@ class MainActivity : Activity(), WebBridge.Host {
   }
 
   override fun stopStream() = controller.stop()
+
+  override fun fbConnect() = facebook.connect()
+
+  override fun fbRefresh() = facebook.refresh()
+
+  override fun fbDisconnect() = facebook.disconnect()
+
+  override fun fbSelect(id: String) = facebook.select(id.take(64))
+
+  override fun fbGoLive(title: String, description: String) {
+    if (!controller.prepared) {
+      pushToast("Camera is not ready. Allow camera and microphone permission.", true)
+      return
+    }
+    if (controller.stream.isStreaming || facebook.starting) return
+    facebook.goLive(title, description) { server, key ->
+      if (!controller.prepared || controller.stream.isStreaming) {
+        false
+      } else {
+        controller.start(server, key)
+        true
+      }
+    }
+  }
 
   override fun switchCamera() {
     if (screenOn) {
@@ -685,7 +718,7 @@ class MainActivity : Activity(), WebBridge.Host {
   }
 
   override fun setVideoConfig(mode: String, height: Int, fps: Int) {
-    if (busy() || screenOn || screenStarting) return
+    if (busy() || screenOn || screenStarting || facebook.starting) return
     val wanted = VideoQuality.from(mode, height, fps)
     if (wanted == requestedQuality && controller.prepared) return // already set up for this
     requestedQuality = wanted

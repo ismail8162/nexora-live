@@ -9,138 +9,184 @@
  * encrypted and never hands it back; JS only learns `hasSavedKey`.
  */
 
-export type StreamStatus = 'idle' | 'connecting' | 'live' | 'reconnecting' | 'error'
-export type CameraFacing = 'back' | 'front'
-export type OverlayStatus = 'none' | 'loading' | 'ok' | 'error'
+export type StreamStatus =
+  "idle" | "connecting" | "live" | "reconnecting" | "error";
+export type CameraFacing = "back" | "front";
+export type OverlayStatus = "none" | "loading" | "ok" | "error";
 
 export interface NativeState {
-  status: StreamStatus
-  muted: boolean
-  camera: CameraFacing
+  status: StreamStatus;
+  muted: boolean;
+  camera: CameraFacing;
   /** Current upload bitrate in kbps (0 when not live). */
-  bitrateKbps: number
+  bitrateKbps: number;
   /** Epoch ms when the stream went live, 0 when not live. */
-  liveSince: number
-  hasSavedKey: boolean
-  overlayStatus: OverlayStatus
+  liveSince: number;
+  hasSavedKey: boolean;
+  overlayStatus: OverlayStatus;
   /** Last error or info text from the shell, '' when none. */
-  message: string
+  message: string;
   /** Shell version, e.g. "0.1.0". */
-  appVersion: string
+  appVersion: string;
   /** Video settings the phone is actually using (missing on app 0.1.0). */
   video?: {
-    mode: 'auto' | 'manual'
-    height: number
-    fps: number
+    mode: "auto" | "manual";
+    height: number;
+    fps: number;
     /** Target video bitrate in kbps (in auto mode, the current adapted value). */
-    targetKbps: number
-  }
+    targetKbps: number;
+  };
   /** Added in app 0.3.0: recording to the phone's Gallery. */
-  recording?: boolean
+  recording?: boolean;
   /** Epoch ms when recording started, 0 when not recording. */
-  recordingSince?: number
+  recordingSince?: number;
   /** Added in app 0.3.0. */
-  cameraControls?: CameraControlsState
+  cameraControls?: CameraControlsState;
+  /** Added in app 0.4.0: Facebook login and one-tap Go Live (no stream key). */
+  facebook?: FacebookState;
+}
+
+/** What the phone tells the page about the Facebook login. Tokens never reach the page. */
+export interface FacebookState {
+  /** False when this app version was built without Facebook login. */
+  available: boolean;
+  connected: boolean;
+  userName: string;
+  /** Logging in or loading Pages. */
+  working: boolean;
+  /** Go Live pressed, waiting for Facebook to create the live video. */
+  starting: boolean;
+  selectedId: string;
+  targets: FacebookTarget[];
+}
+
+export interface FacebookTarget {
+  id: string;
+  name: string;
+  kind: "page" | "profile";
 }
 
 export interface CameraControlsState {
-  zoom: number
-  zoomMin: number
-  zoomMax: number
-  torch: boolean
-  torchAvailable: boolean
-  autoFocus: boolean
+  zoom: number;
+  zoomMin: number;
+  zoomMax: number;
+  torch: boolean;
+  torchAvailable: boolean;
+  autoFocus: boolean;
   /** -100..100, 0 = automatic. */
-  exposure: number
-  stabilization: boolean
+  exposure: number;
+  stabilization: boolean;
 }
 
 export interface NexoraNative {
-  getState(): string
-  startStream(serverUrl: string): void
-  stopStream(): void
-  switchCamera(): void
-  setMuted(muted: boolean): void
-  setOverlay(url: string, visible: boolean): void
-  saveStreamKey(key: string): void
-  clearStreamKey(): void
+  getState(): string;
+  startStream(serverUrl: string): void;
+  stopStream(): void;
+  switchCamera(): void;
+  setMuted(muted: boolean): void;
+  setOverlay(url: string, visible: boolean): void;
+  saveStreamKey(key: string): void;
+  clearStreamKey(): void;
   /** Added in app 0.2.0. Only applied while not streaming. */
-  setVideoConfig?(mode: string, height: number, fps: number): void
+  setVideoConfig?(mode: string, height: number, fps: number): void;
   /** Added in app 0.2.0. Downloads the APK (GitHub release of this project only) and opens the installer. */
-  installUpdate?(apkUrl: string): void
+  installUpdate?(apkUrl: string): void;
 
   // ---- Added in app 0.3.0 ----
   /** The whole overlay: scoreboard link + logos, images and text (JSON of ComposedScene). */
-  setScene?(json: string): void
+  setScene?(json: string): void;
   /** Picture adjustments (JSON of Picture). */
-  setPicture?(json: string): void
-  setZoom?(level: number): void
-  setTorch?(on: boolean): void
-  setAutoFocus?(on: boolean): void
+  setPicture?(json: string): void;
+  setZoom?(level: number): void;
+  setTorch?(on: boolean): void;
+  setAutoFocus?(on: boolean): void;
   /** Focus on a point; x and y are 0..1 across the screen. */
-  focusAt?(x: number, y: number): void
-  setExposure?(value: number): void
-  setStabilization?(on: boolean): void
-  startRecording?(): void
-  stopRecording?(): void
+  focusAt?(x: number, y: number): void;
+  setExposure?(value: number): void;
+  setStabilization?(on: boolean): void;
+  startRecording?(): void;
+  stopRecording?(): void;
+
+  // ---- Added in app 0.4.0 ----
+  /** Opens Facebook login (Facebook app or browser). */
+  fbConnect?(): void;
+  /** Reloads the list of Pages. */
+  fbRefresh?(): void;
+  fbDisconnect?(): void;
+  fbSelect?(id: string): void;
+  /** Creates a live video on the chosen Page and starts streaming to it. */
+  fbGoLive?(title: string, description: string): void;
 }
 
 /** Where a newer phone app can be downloaded. */
-export const APP_RELEASES_URL = 'https://github.com/ismail8162/nexora-live/releases/latest'
+export const APP_RELEASES_URL =
+  "https://github.com/ismail8162/nexora-live/releases/latest";
 
 export function supportsVideoConfig(native: NexoraNative | null): boolean {
-  return !!native && typeof native.setVideoConfig === 'function'
+  return !!native && typeof native.setVideoConfig === "function";
 }
 
 /** True when the phone app has the Phase 2 studio tools (app 0.3.0+). */
 export function supportsStudio(native: NexoraNative | null): boolean {
-  return !!native && typeof native.setScene === 'function' && typeof native.setZoom === 'function'
+  return (
+    !!native &&
+    typeof native.setScene === "function" &&
+    typeof native.setZoom === "function"
+  );
+}
+
+/** True when the phone app can log in to Facebook and go live without a stream key. */
+export function supportsFacebook(native: NexoraNative | null): boolean {
+  return !!native && typeof native.fbGoLive === "function";
 }
 
 export type NativeEvent =
-  | { type: 'state'; state: NativeState }
-  | { type: 'toast'; text: string; level?: 'info' | 'error' }
+  | { type: "state"; state: NativeState }
+  | { type: "toast"; text: string; level?: "info" | "error" };
 
 declare global {
   interface Window {
-    NexoraNative?: NexoraNative
-    nexoraEvent?: (json: string) => void
+    NexoraNative?: NexoraNative;
+    nexoraEvent?: (json: string) => void;
   }
 }
 
 export const DEFAULT_STATE: NativeState = {
-  status: 'idle',
+  status: "idle",
   muted: false,
-  camera: 'back',
+  camera: "back",
   bitrateKbps: 0,
   liveSince: 0,
   hasSavedKey: false,
-  overlayStatus: 'none',
-  message: '',
-  appVersion: '',
-}
+  overlayStatus: "none",
+  message: "",
+  appVersion: "",
+};
 
 export function parseState(json: string): NativeState {
   try {
-    const raw = JSON.parse(json) as Partial<NativeState>
-    return { ...DEFAULT_STATE, ...raw }
+    const raw = JSON.parse(json) as Partial<NativeState>;
+    return { ...DEFAULT_STATE, ...raw };
   } catch {
-    return DEFAULT_STATE
+    return DEFAULT_STATE;
   }
 }
 
 export function parseEvent(json: string): NativeEvent | null {
   try {
-    const ev = JSON.parse(json) as NativeEvent
-    if (ev?.type === 'state') return { type: 'state', state: { ...DEFAULT_STATE, ...ev.state } }
-    if (ev?.type === 'toast' && typeof ev.text === 'string') return ev
-    return null
+    const ev = JSON.parse(json) as NativeEvent;
+    if (ev?.type === "state")
+      return { type: "state", state: { ...DEFAULT_STATE, ...ev.state } };
+    if (ev?.type === "toast" && typeof ev.text === "string") return ev;
+    return null;
   } catch {
-    return null
+    return null;
   }
 }
 
 /** True while a stream is running or trying to run. */
 export function isActive(status: StreamStatus): boolean {
-  return status === 'connecting' || status === 'live' || status === 'reconnecting'
+  return (
+    status === "connecting" || status === "live" || status === "reconnecting"
+  );
 }

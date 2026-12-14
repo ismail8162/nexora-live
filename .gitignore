@@ -41,3 +41,6 @@ signing.properties
 
 # Local Claude Code / editor tooling
 .claude/
+
+# Facebook login settings (android/facebook.properties)
+facebook.properties

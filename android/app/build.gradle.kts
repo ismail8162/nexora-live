@@ -1,3 +1,18 @@
+import java.util.Properties
+
+// Facebook login settings live in android/facebook.properties, which is not in git
+// (copy facebook.properties.example). Without it the app builds with Facebook login switched off.
+val fbProps = Properties().apply {
+  val f = rootProject.file("facebook.properties")
+  if (f.exists()) f.inputStream().use { load(it) }
+}
+val fbAppId: String = fbProps.getProperty("fb.appId", "").trim()
+val fbClientToken: String = fbProps.getProperty("fb.clientToken", "").trim()
+val fbPermissions: String = fbProps.getProperty(
+  "fb.permissions",
+  "public_profile,publish_video,pages_show_list,pages_read_engagement,pages_manage_posts",
+).trim()
+
 plugins {
   id("com.android.application")
 }
@@ -19,6 +34,11 @@ android {
       "String[]", "TRUSTED_ORIGINS",
       "{\"https://nexora-live-app.web.app\", \"https://nexora-live-app.firebaseapp.com\"}",
     )
+
+    buildConfigField("String", "FB_APP_ID", "\"$fbAppId\"")
+    buildConfigField("String", "FB_CLIENT_TOKEN", "\"$fbClientToken\"")
+    buildConfigField("String", "FB_PERMISSIONS", "\"$fbPermissions\"")
+    manifestPlaceholders["fbScheme"] = if (fbAppId.isEmpty()) "fbnotset" else "fb$fbAppId"
   }
 
   buildTypes {
@@ -47,4 +67,5 @@ kotlin {
 
 dependencies {
   implementation("com.github.pedroSG94.RootEncoder:library:2.8.2")
+  implementation("com.facebook.android:facebook-login:19.0.1")
 }

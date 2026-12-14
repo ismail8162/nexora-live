@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   Camera,
   Circle,
@@ -15,11 +21,18 @@ import {
   Square,
   SwitchCamera,
   X,
-} from 'lucide-react'
-import { APP_RELEASES_URL, isActive, supportsStudio, supportsVideoConfig, type NativeState } from './lib/bridge'
-import { formatBitrate, formatDuration } from './lib/format'
-import { pruneImages } from './lib/imageStore'
-import { loadPicture, savePicture, type Picture } from './lib/picture'
+} from "lucide-react";
+import {
+  APP_RELEASES_URL,
+  isActive,
+  supportsFacebook,
+  supportsStudio,
+  supportsVideoConfig,
+  type NativeState,
+} from "./lib/bridge";
+import { formatBitrate, formatDuration } from "./lib/format";
+import { pruneImages } from "./lib/imageStore";
+import { loadPicture, savePicture, type Picture } from "./lib/picture";
 import {
   composeScene,
   loadItems,
@@ -30,7 +43,7 @@ import {
   usedImageIds,
   type OverlayItem,
   type SavedScene,
-} from './lib/scene'
+} from "./lib/scene";
 import {
   effectiveQuality,
   loadSettings,
@@ -39,175 +52,218 @@ import {
   validateServerUrl,
   type Settings,
   type VideoQuality,
-} from './lib/settings'
-import { useThrottle } from './lib/throttle'
-import { fetchLatestRelease, isNewer, type LatestRelease } from './lib/update'
-import { useNative, useNow } from './lib/useNative'
-import { BrowserStage } from './components/BrowserStage'
-import { CameraPanel } from './components/CameraPanel'
-import { LayersPanel } from './components/LayersPanel'
-import { LayoutEditor } from './components/LayoutEditor'
-import { PicturePanel } from './components/PicturePanel'
-import { ScenesPanel } from './components/ScenesPanel'
-import { SettingsSheet } from './components/SettingsSheet'
-import { Dialog, RailButton, ToastView, Wordmark } from './components/ui'
+} from "./lib/settings";
+import { useThrottle } from "./lib/throttle";
+import { fetchLatestRelease, isNewer, type LatestRelease } from "./lib/update";
+import { useNative, useNow } from "./lib/useNative";
+import { BrowserStage } from "./components/BrowserStage";
+import { CameraPanel } from "./components/CameraPanel";
+import { LayersPanel } from "./components/LayersPanel";
+import { LayoutEditor } from "./components/LayoutEditor";
+import { PicturePanel } from "./components/PicturePanel";
+import { ScenesPanel } from "./components/ScenesPanel";
+import { SettingsSheet } from "./components/SettingsSheet";
+import { Dialog, RailButton, ToastView, Wordmark } from "./components/ui";
 
-type PanelName = 'camera' | 'picture' | 'layers' | 'scenes'
+type PanelName = "camera" | "picture" | "layers" | "scenes";
 
 /** In `npm run dev` with ?mock=1 the fake phone also shows the browser preview, for testing. */
-const isMock = () => import.meta.env.DEV && document.documentElement.classList.contains('mock')
+const isMock = () =>
+  import.meta.env.DEV && document.documentElement.classList.contains("mock");
 
 export default function App() {
-  const { native, state, toast, setToast } = useNative()
-  const [settings, setSettings] = useState<Settings>(loadSettings)
-  const [items, setItems] = useState<OverlayItem[]>(loadItems)
-  const [scenes, setScenes] = useState<SavedScene[]>(loadScenes)
-  const [picture, setPicture] = useState<Picture>(loadPicture)
-  const [sheetOpen, setSheetOpen] = useState(false)
-  const [panel, setPanel] = useState<PanelName | null>(null)
-  const [editing, setEditing] = useState<string | null>(null)
-  const [confirmStop, setConfirmStop] = useState(false)
-  const [needApp, setNeedApp] = useState(false)
-  const [focusRing, setFocusRing] = useState<{ x: number; y: number; id: number } | null>(null)
+  const { native, state, toast, setToast } = useNative();
+  const [settings, setSettings] = useState<Settings>(loadSettings);
+  const [items, setItems] = useState<OverlayItem[]>(loadItems);
+  const [scenes, setScenes] = useState<SavedScene[]>(loadScenes);
+  const [picture, setPicture] = useState<Picture>(loadPicture);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [panel, setPanel] = useState<PanelName | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [confirmStop, setConfirmStop] = useState(false);
+  const [needApp, setNeedApp] = useState(false);
+  const [focusRing, setFocusRing] = useState<{
+    x: number;
+    y: number;
+    id: number;
+  } | null>(null);
 
-  const studio = supportsStudio(native)
-  const active = isActive(state.status)
-  const live = state.status === 'live'
-  const recording = !!state.recording
-  const now = useNow(live || recording)
+  const studio = supportsStudio(native);
+  const active = isActive(state.status);
+  const live = state.status === "live";
+  const recording = !!state.recording;
+  const now = useNow(live || recording);
 
   const scene = useMemo(
     () => composeScene(settings.overlayUrl, settings.overlayVisible, items),
     [settings.overlayUrl, settings.overlayVisible, items],
-  )
+  );
 
   // Tell the phone what to draw over the video, at start and whenever it changes.
-  const sendScene = useThrottle((json: string) => native?.setScene?.(json), 70)
+  const sendScene = useThrottle((json: string) => native?.setScene?.(json), 70);
   useEffect(() => {
-    if (!native) return
-    if (studio) sendScene(JSON.stringify(scene))
-    else native.setOverlay(scene.scoreboard.url, scene.scoreboard.visible) // app 0.1/0.2: scoreboard only
-  }, [native, studio, scene, sendScene])
+    if (!native) return;
+    if (studio) sendScene(JSON.stringify(scene));
+    else native.setOverlay(scene.scoreboard.url, scene.scoreboard.visible); // app 0.1/0.2: scoreboard only
+  }, [native, studio, scene, sendScene]);
 
   // Picture filters.
-  const sendPicture = useThrottle((json: string) => native?.setPicture?.(json), 70)
+  const sendPicture = useThrottle(
+    (json: string) => native?.setPicture?.(json),
+    70,
+  );
   useEffect(() => {
-    if (studio) sendPicture(JSON.stringify(picture))
-  }, [studio, picture, sendPicture])
+    if (studio) sendPicture(JSON.stringify(picture));
+  }, [studio, picture, sendPicture]);
 
   // Tell the shell which video quality to use (only between streams; the shell ignores repeats).
-  const eff = effectiveQuality(settings.quality)
+  const eff = effectiveQuality(settings.quality);
   useEffect(() => {
-    if (!active && !recording && supportsVideoConfig(native)) native!.setVideoConfig!(eff.mode, eff.height, eff.fps)
-  }, [native, active, recording, eff.mode, eff.height, eff.fps])
+    if (!active && !recording && supportsVideoConfig(native))
+      native!.setVideoConfig!(eff.mode, eff.height, eff.fps);
+  }, [native, active, recording, eff.mode, eff.height, eff.fps]);
 
   // Remove stored pictures no layer or scene uses any more.
   useEffect(() => {
-    const t = window.setTimeout(() => pruneImages(usedImageIds(items, scenes)).catch(() => {}), 2000)
-    return () => window.clearTimeout(t)
-  }, [items, scenes])
+    const t = window.setTimeout(
+      () => pruneImages(usedImageIds(items, scenes)).catch(() => {}),
+      2000,
+    );
+    return () => window.clearTimeout(t);
+  }, [items, scenes]);
 
   // Look for a newer phone app once per start.
-  const [update, setUpdate] = useState<LatestRelease | null>(null)
-  const [updateHidden, setUpdateHidden] = useState(false)
+  const [update, setUpdate] = useState<LatestRelease | null>(null);
+  const [updateHidden, setUpdateHidden] = useState(false);
   useEffect(() => {
-    if (!native || !state.appVersion) return
-    let cancelled = false
+    if (!native || !state.appVersion) return;
+    let cancelled = false;
     fetchLatestRelease().then((r) => {
-      if (!cancelled && r && isNewer(r.version, state.appVersion)) setUpdate(r)
-    })
+      if (!cancelled && r && isNewer(r.version, state.appVersion)) setUpdate(r);
+    });
     return () => {
-      cancelled = true
-    }
-  }, [native, state.appVersion])
+      cancelled = true;
+    };
+  }, [native, state.appVersion]);
 
   const startUpdate = () => {
-    if (!update) return
+    if (!update) return;
     if (native?.installUpdate) {
-      native.installUpdate(update.apkUrl)
-      setUpdateHidden(true)
+      native.installUpdate(update.apkUrl);
+      setUpdateHidden(true);
     } else {
       // App 0.1.0 has no in-app updater: this link opens in the phone's browser and downloads the APK.
-      window.location.href = update.apkUrl
+      window.location.href = update.apkUrl;
     }
-  }
+  };
 
   const updateSettings = (s: Settings) => {
-    setSettings(s)
-    saveSettings(s)
-  }
+    setSettings(s);
+    saveSettings(s);
+  };
   const updateItems = useCallback((next: OverlayItem[]) => {
-    setItems(next)
-    saveItems(next)
-  }, [])
+    setItems(next);
+    saveItems(next);
+  }, []);
   const updateScenes = (next: SavedScene[]) => {
-    setScenes(next)
-    saveScenes(next)
-  }
+    setScenes(next);
+    saveScenes(next);
+  };
   const updatePicture = (p: Picture) => {
-    setPicture(p)
-    savePicture(p)
-  }
+    setPicture(p);
+    savePicture(p);
+  };
 
   const say = useCallback(
-    (text: string, level: 'info' | 'error' = 'info') => setToast({ id: Date.now(), text, level }),
+    (text: string, level: "info" | "error" = "info") =>
+      setToast({ id: Date.now(), text, level }),
     [setToast],
-  )
+  );
 
   const onGoLive = () => {
-    if (!native) return setNeedApp(true)
-    if (active) return setConfirmStop(true)
-    const err = validateServerUrl(settings.serverUrl)
+    if (!native) return setNeedApp(true);
+    if (active) return setConfirmStop(true);
+    const fb = state.facebook;
+    if (
+      settings.liveMode === "facebook" &&
+      supportsFacebook(native) &&
+      fb?.available
+    ) {
+      if (fb.starting) return;
+      if (!fb.connected) {
+        say("Connect Facebook first.", "error");
+        return setSheetOpen(true);
+      }
+      if (fb.targets.length === 0) {
+        say("Choose a Facebook Page to go live on.", "error");
+        return setSheetOpen(true);
+      }
+      return native.fbGoLive!(settings.liveTitle, "");
+    }
+    const err = validateServerUrl(settings.serverUrl);
     if (err) {
-      say(err, 'error')
-      return setSheetOpen(true)
+      say(err, "error");
+      return setSheetOpen(true);
     }
     if (!state.hasSavedKey) {
-      say('Add your Facebook stream key first.', 'error')
-      return setSheetOpen(true)
+      say("Add your Facebook stream key first.", "error");
+      return setSheetOpen(true);
     }
-    native.startStream(settings.serverUrl)
-  }
+    native.startStream(settings.serverUrl);
+  };
 
   const onRecord = () => {
-    if (!native) return setNeedApp(true)
-    if (!studio) return say('Recording needs the new NEXORA Live app. Tap Update when it appears.', 'error')
-    if (recording) native.stopRecording!()
-    else native.startRecording!()
-  }
+    if (!native) return setNeedApp(true);
+    if (!studio)
+      return say(
+        "Recording needs the new NEXORA Live app. Tap Update when it appears.",
+        "error",
+      );
+    if (recording) native.stopRecording!();
+    else native.startRecording!();
+  };
 
   const toggleScoreboard = () => {
     if (!settings.overlayUrl) {
-      say('Add the scoreboard overlay link in settings.')
-      return setSheetOpen(true)
+      say("Add the scoreboard overlay link in settings.");
+      return setSheetOpen(true);
     }
-    updateSettings({ ...settings, overlayVisible: !settings.overlayVisible })
-  }
+    updateSettings({ ...settings, overlayVisible: !settings.overlayVisible });
+  };
 
   const applyScene = (s: SavedScene) => {
-    updateItems(s.items)
-    if (s.scoreboardVisible !== settings.overlayVisible) updateSettings({ ...settings, overlayVisible: s.scoreboardVisible })
-  }
+    updateItems(s.items);
+    if (s.scoreboardVisible !== settings.overlayVisible)
+      updateSettings({ ...settings, overlayVisible: s.scoreboardVisible });
+  };
 
-  const openPanel = (p: PanelName) => setPanel(panel === p ? null : p)
+  const openPanel = (p: PanelName) => setPanel(panel === p ? null : p);
 
   const tapToFocus = (e: React.MouseEvent) => {
-    if (!studio) return
-    const x = e.clientX / window.innerWidth
-    const y = e.clientY / window.innerHeight
-    native!.focusAt!(x, y)
-    setFocusRing({ x: e.clientX, y: e.clientY, id: Date.now() })
-  }
+    if (!studio) return;
+    const x = e.clientX / window.innerWidth;
+    const y = e.clientY / window.innerHeight;
+    native!.focusAt!(x, y);
+    setFocusRing({ x: e.clientX, y: e.clientY, id: Date.now() });
+  };
 
-  const activeScene = scenes.find((s) => sceneMatches(s, settings.overlayVisible, items))
-  const showPreview = !native || isMock()
+  const activeScene = scenes.find((s) =>
+    sceneMatches(s, settings.overlayVisible, items),
+  );
+  const showPreview = !native || isMock();
 
   return (
     <div className="relative h-full w-full overflow-hidden">
       {showPreview && <BrowserStage scene={scene} picture={picture} />}
 
       {/* tap the picture to focus (phone app only) */}
-      {studio && <div className="absolute inset-0" onClick={tapToFocus} aria-hidden="true" />}
+      {studio && (
+        <div
+          className="absolute inset-0"
+          onClick={tapToFocus}
+          aria-hidden="true"
+        />
+      )}
       {focusRing && (
         <span
           key={focusRing.id}
@@ -228,7 +284,10 @@ export default function App() {
             {recording && (
               <span className="flex items-center gap-1.5 rounded-lg border border-live/60 bg-black/55 px-2.5 py-1.5 text-xs font-bold text-white">
                 <span className="animate-live size-2 rounded-full bg-live" />
-                REC <span className="tabular font-semibold">{formatDuration(now - (state.recordingSince ?? now))}</span>
+                REC{" "}
+                <span className="tabular font-semibold">
+                  {formatDuration(now - (state.recordingSince ?? now))}
+                </span>
               </span>
             )}
             {live && (
@@ -238,7 +297,11 @@ export default function App() {
             )}
             {(!native || state.video) && (
               <span className="glass rounded-lg px-2.5 py-1.5 text-xs text-fg-2">
-                {qualityLabel(state.video ? ({ ...settings.quality, ...state.video } as VideoQuality) : eff)}
+                {qualityLabel(
+                  state.video
+                    ? ({ ...settings.quality, ...state.video } as VideoQuality)
+                    : eff,
+                )}
               </span>
             )}
             {activeScene && (
@@ -259,10 +322,19 @@ export default function App() {
               <span className="flex-1">
                 New app version <b>{update.version}</b> is ready.
               </span>
-              <button type="button" className="btn btn-primary h-8 px-3 text-xs" onClick={startUpdate}>
+              <button
+                type="button"
+                className="btn btn-primary h-8 px-3 text-xs"
+                onClick={startUpdate}
+              >
                 Update
               </button>
-              <button type="button" aria-label="Later" className="px-1 text-muted" onClick={() => setUpdateHidden(true)}>
+              <button
+                type="button"
+                aria-label="Later"
+                className="px-1 text-muted"
+                onClick={() => setUpdateHidden(true)}
+              >
                 <X size={16} />
               </button>
             </div>
@@ -275,21 +347,44 @@ export default function App() {
             </div>
           )}
 
-          <nav aria-label="Studio" className="pointer-events-auto flex flex-1 flex-col justify-center gap-2">
-            <DockButton label="Camera" on={panel === 'camera'} onClick={() => openPanel('camera')}>
+          <nav
+            aria-label="Studio"
+            className="pointer-events-auto flex flex-1 flex-col justify-center gap-2"
+          >
+            <DockButton
+              label="Camera"
+              on={panel === "camera"}
+              onClick={() => openPanel("camera")}
+            >
               <Camera size={19} />
             </DockButton>
-            <DockButton label="Picture" on={panel === 'picture'} onClick={() => openPanel('picture')}>
+            <DockButton
+              label="Picture"
+              on={panel === "picture"}
+              onClick={() => openPanel("picture")}
+            >
               <Palette size={19} />
             </DockButton>
-            <DockButton label="Overlays" on={panel === 'layers'} onClick={() => openPanel('layers')}>
+            <DockButton
+              label="Overlays"
+              on={panel === "layers"}
+              onClick={() => openPanel("layers")}
+            >
               <Layers size={19} />
             </DockButton>
-            <DockButton label="Scenes" on={panel === 'scenes'} onClick={() => openPanel('scenes')}>
+            <DockButton
+              label="Scenes"
+              on={panel === "scenes"}
+              onClick={() => openPanel("scenes")}
+            >
               <Clapperboard size={19} />
             </DockButton>
             <DockButton
-              label={settings.overlayVisible && settings.overlayUrl ? 'Hide scoreboard' : 'Show scoreboard'}
+              label={
+                settings.overlayVisible && settings.overlayUrl
+                  ? "Hide scoreboard"
+                  : "Show scoreboard"
+              }
               on={!!settings.overlayUrl && settings.overlayVisible}
               onClick={toggleScoreboard}
             >
@@ -304,21 +399,33 @@ export default function App() {
             <SettingsIcon size={20} />
           </RailButton>
           <RailButton
-            label={recording ? 'Stop recording' : 'Record to phone'}
+            label={recording ? "Stop recording" : "Record to phone"}
             danger={recording}
             onClick={onRecord}
             disabled={!native}
           >
-            {recording ? <Square size={16} fill="white" /> : <Circle size={20} className="text-live" fill="currentColor" />}
+            {recording ? (
+              <Square size={16} fill="white" />
+            ) : (
+              <Circle size={20} className="text-live" fill="currentColor" />
+            )}
           </RailButton>
 
-          <GoLiveButton state={state} onClick={onGoLive} disabledLook={!native} />
+          <GoLiveButton
+            state={state}
+            onClick={onGoLive}
+            disabledLook={!native}
+          />
 
-          <RailButton label="Switch camera" onClick={() => native?.switchCamera()} disabled={!native}>
+          <RailButton
+            label="Switch camera"
+            onClick={() => native?.switchCamera()}
+            disabled={!native}
+          >
             <SwitchCamera size={20} />
           </RailButton>
           <RailButton
-            label={state.muted ? 'Unmute mic' : 'Mute mic'}
+            label={state.muted ? "Unmute mic" : "Mute mic"}
             danger={state.muted}
             onClick={() => native?.setMuted(!state.muted)}
             disabled={!native}
@@ -328,35 +435,42 @@ export default function App() {
         </div>
       </div>
 
-      <CameraPanel open={panel === 'camera'} onClose={() => setPanel(null)} native={native} state={state} />
+      <CameraPanel
+        open={panel === "camera"}
+        onClose={() => setPanel(null)}
+        native={native}
+        state={state}
+      />
       <PicturePanel
-        open={panel === 'picture'}
+        open={panel === "picture"}
         onClose={() => setPanel(null)}
         native={native}
         picture={picture}
         onChange={updatePicture}
       />
       <LayersPanel
-        open={panel === 'layers'}
+        open={panel === "layers"}
         onClose={() => setPanel(null)}
         native={native}
         overlayUrl={settings.overlayUrl}
         scoreboardVisible={settings.overlayVisible}
-        onScoreboardVisible={(v) => updateSettings({ ...settings, overlayVisible: v })}
+        onScoreboardVisible={(v) =>
+          updateSettings({ ...settings, overlayVisible: v })
+        }
         items={items}
         onItems={updateItems}
         onMove={(id) => {
-          setPanel(null)
-          setEditing(id)
+          setPanel(null);
+          setEditing(id);
         }}
         onOpenSettings={() => {
-          setPanel(null)
-          setSheetOpen(true)
+          setPanel(null);
+          setSheetOpen(true);
         }}
         say={say}
       />
       <ScenesPanel
-        open={panel === 'scenes'}
+        open={panel === "scenes"}
         onClose={() => setPanel(null)}
         scenes={scenes}
         scoreboardVisible={settings.overlayVisible}
@@ -370,10 +484,12 @@ export default function App() {
           items={items}
           selectedId={editing}
           onSelect={setEditing}
-          onChange={(item) => updateItems(items.map((i) => (i.id === item.id ? item : i)))}
+          onChange={(item) =>
+            updateItems(items.map((i) => (i.id === item.id ? item : i)))
+          }
           onDone={() => {
-            setEditing(null)
-            setPanel('layers')
+            setEditing(null);
+            setPanel("layers");
           }}
         />
       )}
@@ -394,15 +510,19 @@ export default function App() {
         onClose={() => setConfirmStop(false)}
         actions={
           <>
-            <button type="button" className="btn btn-ghost" onClick={() => setConfirmStop(false)}>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => setConfirmStop(false)}
+            >
               Keep live
             </button>
             <button
               type="button"
               className="btn btn-danger"
               onClick={() => {
-                setConfirmStop(false)
-                native?.stopStream()
+                setConfirmStop(false);
+                native?.stopStream();
               }}
             >
               Stop
@@ -419,61 +539,100 @@ export default function App() {
         onClose={() => setNeedApp(false)}
         actions={
           <>
-            <button type="button" className="btn btn-ghost" onClick={() => setNeedApp(false)}>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => setNeedApp(false)}
+            >
               Close
             </button>
-            <a className="btn btn-primary" href={APP_RELEASES_URL} target="_blank" rel="noreferrer">
+            <a
+              className="btn btn-primary"
+              href={APP_RELEASES_URL}
+              target="_blank"
+              rel="noreferrer"
+            >
               Get the app
             </a>
           </>
         }
       >
-        A browser cannot send video to Facebook or record the camera. Install the NEXORA Live app on your Android phone
-        and use it from there. You can still set up overlays and scenes here.
+        A browser cannot send video to Facebook or record the camera. Install
+        the NEXORA Live app on your Android phone and use it from there. You can
+        still set up overlays and scenes here.
       </Dialog>
 
       <ToastView toast={toast} onDone={() => setToast(null)} />
     </div>
-  )
+  );
 }
 
-function DockButton({ label, on, onClick, children }: { label: string; on: boolean; onClick: () => void; children: ReactNode }) {
+function DockButton({
+  label,
+  on,
+  onClick,
+  children,
+}: {
+  label: string;
+  on: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
   return (
     <RailButton label={label} active={on} onClick={onClick} small>
       {children}
     </RailButton>
-  )
+  );
 }
 
 function StatusPill({ state, now }: { state: NativeState; now: number }) {
   switch (state.status) {
-    case 'live':
+    case "live":
       return (
         <span className="flex items-center gap-2 rounded-lg bg-live px-2.5 py-1.5 text-xs font-bold tracking-wider text-white">
           <span className="animate-live size-2 rounded-full bg-white" />
           LIVE
-          <span className="tabular font-semibold">{formatDuration(now - state.liveSince)}</span>
+          <span className="tabular font-semibold">
+            {formatDuration(now - state.liveSince)}
+          </span>
         </span>
-      )
-    case 'connecting':
-      return <Pill tone="text-fg-2">Connecting…</Pill>
-    case 'reconnecting':
-      return <Pill tone="text-warning">Internet weak, reconnecting…</Pill>
-    case 'error':
-      return <Pill tone="text-danger">{state.message || 'Stream error'}</Pill>
+      );
+    case "connecting":
+      return <Pill tone="text-fg-2">Connecting…</Pill>;
+    case "reconnecting":
+      return <Pill tone="text-warning">Internet weak, reconnecting…</Pill>;
+    case "error":
+      return <Pill tone="text-danger">{state.message || "Stream error"}</Pill>;
     default:
-      return <Pill tone="text-muted">OFFLINE</Pill>
+      return <Pill tone="text-muted">OFFLINE</Pill>;
   }
 }
 
 function Pill({ tone, children }: { tone: string; children: ReactNode }) {
-  return <span className={`glass max-w-[50vw] truncate rounded-lg px-2.5 py-1.5 text-xs font-semibold ${tone}`}>{children}</span>
+  return (
+    <span
+      className={`glass max-w-[50vw] truncate rounded-lg px-2.5 py-1.5 text-xs font-semibold ${tone}`}
+    >
+      {children}
+    </span>
+  );
 }
 
-function GoLiveButton({ state, onClick, disabledLook }: { state: NativeState; onClick: () => void; disabledLook: boolean }) {
-  const active = isActive(state.status)
-  const busy = state.status === 'connecting' || state.status === 'reconnecting'
-  const label = active ? 'Stop live' : 'Go live'
+function GoLiveButton({
+  state,
+  onClick,
+  disabledLook,
+}: {
+  state: NativeState;
+  onClick: () => void;
+  disabledLook: boolean;
+}) {
+  const active = isActive(state.status);
+  const busy =
+    state.status === "connecting" ||
+    state.status === "reconnecting" ||
+    !!state.facebook?.starting;
+  const label = active ? "Stop live" : "Go live";
   return (
     <button
       type="button"
@@ -481,7 +640,9 @@ function GoLiveButton({ state, onClick, disabledLook }: { state: NativeState; on
       title={label}
       onClick={onClick}
       className={`my-1 grid size-[72px] place-items-center rounded-full border-4 transition active:scale-95 ${
-        disabledLook ? 'border-white/25 bg-live/45' : 'border-white/85 bg-live shadow-[0_0_24px_rgb(255_59_81_/_0.45)]'
+        disabledLook
+          ? "border-white/25 bg-live/45"
+          : "border-white/85 bg-live shadow-[0_0_24px_rgb(255_59_81_/_0.45)]"
       }`}
     >
       {busy ? (
@@ -489,8 +650,10 @@ function GoLiveButton({ state, onClick, disabledLook }: { state: NativeState; on
       ) : active ? (
         <Square size={22} fill="white" className="text-white" />
       ) : (
-        <span className="text-[11px] font-extrabold tracking-wider text-white">LIVE</span>
+        <span className="text-[11px] font-extrabold tracking-wider text-white">
+          LIVE
+        </span>
       )}
     </button>
-  )
+  );
 }

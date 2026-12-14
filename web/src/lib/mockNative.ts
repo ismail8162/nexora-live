@@ -1,19 +1,25 @@
-import { DEFAULT_STATE, type CameraControlsState, type NativeState, type NexoraNative } from './bridge'
+import {
+  DEFAULT_STATE,
+  type CameraControlsState,
+  type FacebookState,
+  type NativeState,
+  type NexoraNative,
+} from "./bridge";
 
 /**
  * Fake Android shell for testing the UI on a computer.
  * Only in `npm run dev`, and only with ?mock=1 in the address. Never in the published build.
  */
 export function installMockIfRequested(): void {
-  if (!import.meta.env.DEV) return
-  if (!new URLSearchParams(location.search).has('mock')) return
-  if (window.NexoraNative) return
+  if (!import.meta.env.DEV) return;
+  if (!new URLSearchParams(location.search).has("mock")) return;
+  if (window.NexoraNative) return;
 
   // An old version number, so the "new app version" banner can be tested against the real GitHub release.
   let state: NativeState = {
     ...DEFAULT_STATE,
-    appVersion: '0.0.1',
-    video: { mode: 'auto', height: 720, fps: 30, targetKbps: 3000 },
+    appVersion: "0.0.1",
+    video: { mode: "auto", height: 720, fps: 30, targetKbps: 3000 },
     recording: false,
     recordingSince: 0,
     cameraControls: {
@@ -26,85 +32,163 @@ export function installMockIfRequested(): void {
       exposure: 0,
       stabilization: false,
     },
-  }
-  let timer = 0
+    facebook: {
+      available: true,
+      connected: false,
+      userName: "",
+      working: false,
+      starting: false,
+      selectedId: "",
+      targets: [],
+    },
+  };
+  let timer = 0;
 
-  const emit = () => window.nexoraEvent?.(JSON.stringify({ type: 'state', state }))
-  const toast = (text: string) => window.nexoraEvent?.(JSON.stringify({ type: 'toast', text }))
+  const emit = () =>
+    window.nexoraEvent?.(JSON.stringify({ type: "state", state }));
+  const toast = (text: string) =>
+    window.nexoraEvent?.(JSON.stringify({ type: "toast", text }));
   const set = (patch: Partial<NativeState>) => {
-    state = { ...state, ...patch }
-    emit()
-  }
-  const cam = (patch: Partial<CameraControlsState>) => set({ cameraControls: { ...state.cameraControls!, ...patch } })
+    state = { ...state, ...patch };
+    emit();
+  };
+  const fb = (patch: Partial<FacebookState>) =>
+    set({ facebook: { ...state.facebook!, ...patch } });
+  const cam = (patch: Partial<CameraControlsState>) =>
+    set({ cameraControls: { ...state.cameraControls!, ...patch } });
 
   const mock: NexoraNative = {
     getState: () => JSON.stringify(state),
     startStream(serverUrl) {
-      console.info('[mock] startStream', serverUrl)
-      set({ status: 'connecting', message: '' })
+      console.info("[mock] startStream", serverUrl);
+      set({ status: "connecting", message: "" });
       window.setTimeout(() => {
-        set({ status: 'live', liveSince: Date.now(), bitrateKbps: 2500 })
-        timer = window.setInterval(() => set({ bitrateKbps: 2200 + Math.round(Math.random() * 600) }), 2000)
-      }, 1500)
+        set({ status: "live", liveSince: Date.now(), bitrateKbps: 2500 });
+        timer = window.setInterval(
+          () => set({ bitrateKbps: 2200 + Math.round(Math.random() * 600) }),
+          2000,
+        );
+      }, 1500);
     },
     stopStream() {
-      window.clearInterval(timer)
-      set({ status: 'idle', liveSince: 0, bitrateKbps: 0 })
+      window.clearInterval(timer);
+      set({ status: "idle", liveSince: 0, bitrateKbps: 0 });
     },
     switchCamera() {
-      const front = state.camera === 'back'
-      set({ camera: front ? 'front' : 'back' })
-      cam({ zoom: 1, zoomMax: front ? 4 : 8, torch: false, torchAvailable: !front })
+      const front = state.camera === "back";
+      set({ camera: front ? "front" : "back" });
+      cam({
+        zoom: 1,
+        zoomMax: front ? 4 : 8,
+        torch: false,
+        torchAvailable: !front,
+      });
     },
     setMuted: (muted) => set({ muted }),
     setOverlay(url, visible) {
-      console.info('[mock] setOverlay', url, visible)
-      set({ overlayStatus: url && visible ? 'ok' : 'none' })
+      console.info("[mock] setOverlay", url, visible);
+      set({ overlayStatus: url && visible ? "ok" : "none" });
     },
     saveStreamKey(key) {
-      console.info('[mock] saveStreamKey (length only)', key.length)
-      set({ hasSavedKey: true })
-      toast('Stream key saved on this phone.')
+      console.info("[mock] saveStreamKey (length only)", key.length);
+      set({ hasSavedKey: true });
+      toast("Stream key saved on this phone.");
     },
     clearStreamKey: () => set({ hasSavedKey: false }),
     setVideoConfig(mode, height, fps) {
-      const same = state.video && state.video.mode === mode && state.video.height === height && state.video.fps === fps
-      if (same) return
-      console.info('[mock] setVideoConfig', mode, height, fps)
-      set({ video: { mode: mode as 'auto' | 'manual', height, fps, targetKbps: mode === 'auto' ? 3000 : 0 } })
+      const same =
+        state.video &&
+        state.video.mode === mode &&
+        state.video.height === height &&
+        state.video.fps === fps;
+      if (same) return;
+      console.info("[mock] setVideoConfig", mode, height, fps);
+      set({
+        video: {
+          mode: mode as "auto" | "manual",
+          height,
+          fps,
+          targetKbps: mode === "auto" ? 3000 : 0,
+        },
+      });
     },
     installUpdate(url) {
-      console.info('[mock] installUpdate', url)
-      toast('Downloading update…')
+      console.info("[mock] installUpdate", url);
+      toast("Downloading update…");
     },
     setScene(json) {
-      const s = JSON.parse(json)
-      console.info('[mock] setScene', s.items.length, 'items, scoreboard', s.scoreboard.visible)
-      set({ overlayStatus: s.scoreboard.visible || s.items.some((i: { visible: boolean }) => i.visible) ? 'ok' : 'none' })
+      const s = JSON.parse(json);
+      console.info(
+        "[mock] setScene",
+        s.items.length,
+        "items, scoreboard",
+        s.scoreboard.visible,
+      );
+      set({
+        overlayStatus:
+          s.scoreboard.visible ||
+          s.items.some((i: { visible: boolean }) => i.visible)
+            ? "ok"
+            : "none",
+      });
     },
-    setPicture: (json) => console.info('[mock] setPicture', json),
-    setZoom: (level) => cam({ zoom: Math.min(state.cameraControls!.zoomMax, Math.max(1, level)) }),
+    setPicture: (json) => console.info("[mock] setPicture", json),
+    setZoom: (level) =>
+      cam({
+        zoom: Math.min(state.cameraControls!.zoomMax, Math.max(1, level)),
+      }),
     setTorch(on) {
-      if (on && !state.cameraControls!.torchAvailable) return toast('This camera has no light.')
-      cam({ torch: on })
+      if (on && !state.cameraControls!.torchAvailable)
+        return toast("This camera has no light.");
+      cam({ torch: on });
     },
     setAutoFocus: (on) => cam({ autoFocus: on }),
     focusAt(x, y) {
-      console.info('[mock] focusAt', x.toFixed(2), y.toFixed(2))
-      cam({ autoFocus: true })
+      console.info("[mock] focusAt", x.toFixed(2), y.toFixed(2));
+      cam({ autoFocus: true });
     },
     setExposure: (value) => cam({ exposure: value }),
     setStabilization: (on) => cam({ stabilization: on }),
     startRecording() {
-      set({ recording: true, recordingSince: Date.now() })
-      toast('Recording started.')
+      set({ recording: true, recordingSince: Date.now() });
+      toast("Recording started.");
     },
     stopRecording() {
-      set({ recording: false, recordingSince: 0 })
-      toast('Recording saved: Gallery › Movies › NEXORA Live')
+      set({ recording: false, recordingSince: 0 });
+      toast("Recording saved: Gallery › Movies › NEXORA Live");
     },
-  }
+    fbConnect() {
+      fb({ working: true });
+      window.setTimeout(() => {
+        fb({
+          working: false,
+          connected: true,
+          userName: "Test User",
+          selectedId: "1001",
+          targets: [
+            { id: "1001", name: "NEXORA Cricket", kind: "page" },
+            { id: "1002", name: "City Sports Club", kind: "page" },
+          ],
+        });
+        toast("Facebook connected.");
+      }, 1200);
+    },
+    fbRefresh: () => toast("Pages reloaded."),
+    fbDisconnect() {
+      fb({ connected: false, userName: "", selectedId: "", targets: [] });
+      toast("Facebook disconnected from this phone.");
+    },
+    fbSelect: (id) => fb({ selectedId: id }),
+    fbGoLive(title) {
+      console.info("[mock] fbGoLive", title);
+      fb({ starting: true });
+      window.setTimeout(() => {
+        fb({ starting: false });
+        mock.startStream("rtmps://live-api-s.facebook.com:443/rtmp");
+      }, 1000);
+    },
+  };
 
-  window.NexoraNative = mock
-  document.documentElement.classList.add('native', 'mock')
+  window.NexoraNative = mock;
+  document.documentElement.classList.add("native", "mock");
 }

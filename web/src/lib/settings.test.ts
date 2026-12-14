@@ -1,15 +1,16 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   effectiveQuality,
   FACEBOOK_SERVER_URL,
   gbPerHour,
+  loadSettings,
   splitCombinedUrl,
   validateOverlayUrl,
   validateServerUrl,
   validateStreamKey,
 } from './settings'
 import { isNewer, parseRelease } from './update'
-import { isActive, parseEvent, parseState } from './bridge'
+import { isActive, parseEvent, parseState, supportsFacebook, type NexoraNative } from './bridge'
 import { formatDuration } from './format'
 
 describe('validateServerUrl', () => {
@@ -87,4 +88,37 @@ describe('formatDuration', () => {
   it('formats minutes', () => expect(formatDuration(65_000)).toBe('01:05'))
   it('formats hours', () => expect(formatDuration(3_725_000)).toBe('1:02:05'))
   it('clamps negatives', () => expect(formatDuration(-5)).toBe('00:00'))
+})
+
+describe('live mode (Facebook login or stream key)', () => {
+  const store = (raw: string | null) => vi.stubGlobal('localStorage', { getItem: () => raw, setItem: () => {} })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('defaults to Facebook login with no title', () => {
+    store(null)
+    expect(loadSettings()).toMatchObject({ liveMode: 'facebook', liveTitle: '' })
+  })
+
+  it('keeps settings saved before this option existed working', () => {
+    store(JSON.stringify({ serverUrl: FACEBOOK_SERVER_URL, overlayUrl: '', overlayVisible: true }))
+    expect(loadSettings()).toMatchObject({ liveMode: 'facebook', serverUrl: FACEBOOK_SERVER_URL })
+  })
+
+  it('reads the stream key mode and limits the title', () => {
+    store(JSON.stringify({ liveMode: 'key', liveTitle: 'x'.repeat(400) }))
+    const s = loadSettings()
+    expect(s.liveMode).toBe('key')
+    expect(s.liveTitle).toHaveLength(250)
+  })
+
+  it('treats an unknown mode as Facebook login', () => {
+    store(JSON.stringify({ liveMode: 'youtube' }))
+    expect(loadSettings().liveMode).toBe('facebook')
+  })
+
+  it('knows which phone apps can go live with the Facebook login', () => {
+    expect(supportsFacebook(null)).toBe(false)
+    expect(supportsFacebook({} as NexoraNative)).toBe(false)
+    expect(supportsFacebook({ fbGoLive: () => {} } as unknown as NexoraNative)).toBe(true)
+  })
 })

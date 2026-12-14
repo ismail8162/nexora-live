@@ -8,6 +8,7 @@ import android.webkit.JavascriptInterface
  * Calls arrive on a WebView background thread. Every call first checks that the page currently
  * loaded in the UI WebView is on our own Firebase domain; otherwise it does nothing.
  * The stream key only travels web -> phone (saveStreamKey); it is never returned to JS.
+ * Facebook login tokens never reach JS at all: the page only sees names and ids.
  */
 class WebBridge(private val host: Host) {
 
@@ -42,6 +43,11 @@ class WebBridge(private val host: Host) {
     fun removeMusic(id: String)
     fun setMusicVolume(value: Int)
     fun setMusicLoop(on: Boolean)
+    fun fbConnect()
+    fun fbRefresh()
+    fun fbDisconnect()
+    fun fbSelect(id: String)
+    fun fbGoLive(title: String, description: String)
   }
 
   @JavascriptInterface
@@ -127,6 +133,21 @@ class WebBridge(private val host: Host) {
 
   @JavascriptInterface
   fun setMusicLoop(on: Boolean) = guarded { host.setMusicLoop(on) }
+
+  @JavascriptInterface
+  fun fbConnect() = guarded { host.fbConnect() }
+
+  @JavascriptInterface
+  fun fbRefresh() = guarded { host.fbRefresh() }
+
+  @JavascriptInterface
+  fun fbDisconnect() = guarded { host.fbDisconnect() }
+
+  @JavascriptInterface
+  fun fbSelect(id: String) = guarded { host.fbSelect(id) }
+
+  @JavascriptInterface
+  fun fbGoLive(title: String, description: String) = guarded { host.fbGoLive(title, description) }
 
   private fun guarded(block: () -> Unit) {
     if (!host.isTrustedPage()) return

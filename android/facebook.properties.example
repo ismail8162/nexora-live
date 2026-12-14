@@ -1,0 +1,7 @@
+# Copy to facebook.properties (same folder) and fill in. facebook.properties is not in git.
+# From developers.facebook.com > your app > App settings > Basic (App ID) and
+# App settings > Advanced > Security (Client token).
+fb.appId=
+fb.clientToken=
+# Optional: what the app asks for at Facebook login.
+# fb.permissions=public_profile,publish_video,pages_show_list,pages_read_engagement,pages_manage_posts
