@@ -88,6 +88,8 @@ export interface StripBounds {
   y: number;
   w: number;
   h: number;
+  /** The scoreboard link it was measured for (app 0.3.4+). */
+  url?: string;
 }
 
 export interface NexoraNative {

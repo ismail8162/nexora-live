@@ -17,7 +17,6 @@ import { supportsStudio, type NexoraNative, type StripBounds } from '../lib/brid
 import { prepareImage, putImage } from '../lib/imageStore'
 import { itemSize } from '../lib/layout'
 import {
-  DEFAULT_SB_BOX,
   fitInside,
   IMAGE_W_MAX,
   IMAGE_W_MIN,
@@ -27,6 +26,7 @@ import {
   newTextItem,
   placeAt,
   scaleScoreboard,
+  SB_SCALE_MAX,
   SB_SCALE_MIN,
   SPOTS,
   TEXT_BGS,
@@ -50,6 +50,7 @@ export function LayersPanel({
   onScoreboardVisible,
   scoreboardBox,
   stripBounds,
+  scoreboardHome,
   onScoreboardBox,
   items,
   onItems,
@@ -65,6 +66,8 @@ export function LayersPanel({
   onScoreboardVisible: (v: boolean) => void
   scoreboardBox: ScoreboardBox
   stripBounds: StripBounds | null
+  /** Where Reset puts the scoreboard. */
+  scoreboardHome: ScoreboardBox
   onScoreboardBox: (b: ScoreboardBox) => void
   items: OverlayItem[]
   onItems: (items: OverlayItem[]) => void
@@ -75,7 +78,10 @@ export function LayersPanel({
   const [selected, setSelected] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
-  const sbMoved = scoreboardBox.x !== 0 || scoreboardBox.y !== 0 || scoreboardBox.scale !== 1
+  const sbMoved =
+    Math.abs(scoreboardBox.x - scoreboardHome.x) > 0.05 ||
+    Math.abs(scoreboardBox.y - scoreboardHome.y) > 0.05 ||
+    Math.abs(scoreboardBox.scale - scoreboardHome.scale) > 0.002
   const remove = (id: string) => {
     onItems(items.filter((i) => i.id !== id))
     setConfirmDelete(null)
@@ -147,7 +153,7 @@ export function LayersPanel({
               label="Size"
               value={Math.round(scoreboardBox.scale * 100)}
               min={Math.round(SB_SCALE_MIN * 100)}
-              max={100}
+              max={Math.round(SB_SCALE_MAX * 100)}
               onChange={(v) =>
                 onScoreboardBox(
                   scaleScoreboard(
@@ -173,7 +179,7 @@ export function LayersPanel({
                 type="button"
                 className="btn btn-ghost h-9 px-3 text-xs"
                 disabled={!sbMoved}
-                onClick={() => onScoreboardBox(DEFAULT_SB_BOX)}
+                onClick={() => onScoreboardBox(scoreboardHome)}
               >
                 <RotateCcw size={14} /> Reset
               </button>

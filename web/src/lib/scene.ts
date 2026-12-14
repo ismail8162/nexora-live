@@ -60,6 +60,8 @@ export interface ScoreboardBox {
 }
 
 export const SB_SCALE_MIN = 0.3
+/** The app redraws the scoreboard page at the bigger size, so the strip stays sharp up to here. */
+export const SB_SCALE_MAX = 3
 export const DEFAULT_SB_BOX: ScoreboardBox = { x: 0, y: 0, scale: 1 }
 
 export interface SavedScene {
@@ -157,7 +159,7 @@ export function fitInside<T extends OverlayItem>(item: T): T {
 /** Cleans a scoreboard position and keeps enough of it on the canvas to grab it again. */
 export function fitScoreboard(raw: unknown): ScoreboardBox {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
-  const scale = clamp(num(o.scale, 1), SB_SCALE_MIN, 1)
+  const scale = clamp(num(o.scale, 1), SB_SCALE_MIN, SB_SCALE_MAX)
   const lo = -100 * scale * (1 - SB_KEEP)
   const hi = 100 - 100 * scale * SB_KEEP
   return { x: clamp(num(o.x, 0), lo, hi), y: clamp(num(o.y, 0), lo, hi), scale }
@@ -172,10 +174,21 @@ export function scaleScoreboard(
   scale: number,
   anchor: { x: number; y: number } = { x: 0.5, y: 0.5 },
 ): ScoreboardBox {
-  const s = clamp(scale, SB_SCALE_MIN, 1)
+  const s = clamp(scale, SB_SCALE_MIN, SB_SCALE_MAX)
   const ax = box.x + 100 * box.scale * anchor.x
   const ay = box.y + 100 * box.scale * anchor.y
   return fitScoreboard({ scale: s, x: ax - 100 * s * anchor.x, y: ay - 100 * s * anchor.y })
+}
+
+/**
+ * The first place for a new scoreboard: as its designer made it (its own size and place), only
+ * made smaller if its strip would not fit on the picture. strip is where the strip is (0-1).
+ */
+export function autoFitScoreboard(strip: { x: number; y: number; w: number; h: number }): ScoreboardBox {
+  if (!(strip.w > 0 && strip.h > 0)) return DEFAULT_SB_BOX
+  const scale = Math.min(1, 0.98 / strip.w, 0.98 / strip.h)
+  if (scale >= 1) return DEFAULT_SB_BOX
+  return scaleScoreboard(DEFAULT_SB_BOX, scale, { x: strip.x + strip.w / 2, y: strip.y + strip.h / 2 })
 }
 
 export type Spot = 'tl' | 'tc' | 'tr' | 'cl' | 'c' | 'cr' | 'bl' | 'bc' | 'br'
@@ -291,6 +304,25 @@ export function usedImageIds(items: OverlayItem[], scenes: SavedScene[]): Set<st
 }
 
 // ---------------------------------------------------------------- storage
+
+const SB_FIT_KEY = 'nxl-scoreboard-fitted'
+
+/** The scoreboard link the first-time fit was done for ('' when none yet). */
+export function loadFittedUrl(): string {
+  try {
+    return localStorage.getItem(SB_FIT_KEY) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+export function saveFittedUrl(url: string) {
+  try {
+    localStorage.setItem(SB_FIT_KEY, url)
+  } catch {
+    // storage full or blocked: the fit just runs again next time
+  }
+}
 
 const ITEMS_KEY = 'nxl-items'
 const SCENES_KEY = 'nxl-scenes'

@@ -1,8 +1,8 @@
 import { useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { Check, EyeOff, RotateCcw, Trash2 } from 'lucide-react'
 import {
-  DEFAULT_SB_BOX,
   fitInside,
+  SB_SCALE_MAX,
   SB_SCALE_MIN,
   fitScoreboard,
   IMAGE_W_MAX,
@@ -56,6 +56,7 @@ export function LayoutEditor({
   items,
   scoreboard,
   stripBounds,
+  scoreboardHome,
   onScoreboard,
   selectedId,
   onSelect,
@@ -68,6 +69,8 @@ export function LayoutEditor({
   scoreboard: ScoreboardBox | null
   /** Where the strip is inside the scoreboard page (from the phone); null: use the whole page. */
   stripBounds: StripBounds | null
+  /** Where Reset puts the scoreboard. */
+  scoreboardHome: ScoreboardBox
   onScoreboard: (box: ScoreboardBox) => void
   selectedId: string
   onSelect: (id: string) => void
@@ -111,7 +114,7 @@ export function LayoutEditor({
         onScoreboard(fitScoreboard({ ...b, x: x - st.x * 100 * b.scale, y: y - st.y * 100 * b.scale }))
       } else {
         // the strip's top-left corner stays put
-        const scale = Math.min(1, Math.max(SB_SCALE_MIN, b.scale * factor))
+        const scale = Math.min(SB_SCALE_MAX, Math.max(SB_SCALE_MIN, b.scale * factor))
         onScoreboard(fitScoreboard({ scale, x: r.x - st.x * 100 * scale, y: r.y - st.y * 100 * scale }))
       }
       return
@@ -214,7 +217,7 @@ export function LayoutEditor({
             <>
               <span className="font-semibold">Scoreboard</span>
               <span className="text-muted">{Math.round(scoreboard.scale * 100)}%</span>
-              <button type="button" className="btn btn-ghost h-8 px-2.5 text-xs" onClick={() => onScoreboard(DEFAULT_SB_BOX)}>
+              <button type="button" className="btn btn-ghost h-8 px-2.5 text-xs" onClick={() => onScoreboard(scoreboardHome)}>
                 <RotateCcw size={14} /> Reset
               </button>
             </>

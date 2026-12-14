@@ -485,6 +485,7 @@ class MainActivity : Activity(), WebBridge.Host {
       "scoreboardBounds",
       (if (::overlay.isInitialized) overlay.scoreBounds else null)?.let { b ->
         JSONObject().put("x", b[0].toDouble()).put("y", b[1].toDouble()).put("w", b[2].toDouble()).put("h", b[3].toDouble())
+          .put("url", overlay.scoreBoundsUrl)
       } ?: JSONObject.NULL,
     )
     .put("message", controller.message)

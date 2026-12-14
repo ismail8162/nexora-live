@@ -17,6 +17,7 @@ import android.widget.FrameLayout
 import com.pedro.encoder.input.gl.render.filters.`object`.ImageFilterRender
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 
 /**
  * Draws every overlay (scoreboard, logos, images, text) and mixes it into the video, so it shows on
@@ -65,9 +66,15 @@ class OverlayRenderer(
    */
   var scoreBounds: FloatArray? = null
     private set
+
+  /** The scoreboard link [scoreBounds] was measured for. */
+  val scoreBoundsUrl: String get() = scoreUrl
   private val probe = Bitmap.createBitmap(PROBE_W, PROBE_H, Bitmap.Config.ARGB_8888)
   private val probePixels = IntArray(PROBE_W * PROBE_H)
   private var probeTick = 0
+  private var lastProbe: FloatArray? = null
+  /** The box the scoreboard page has been told to use (null until it confirms). */
+  private var appliedBox: Box? = null
 
   private var layersJson = EMPTY_LAYERS
   private var layersVisible = false
@@ -103,6 +110,9 @@ class OverlayRenderer(
         if (url == "about:blank") return
         view.evaluateJavascript(UNFIX_SCRIPT) {
           if (!scoreError) scoreReady = true
+          appliedBox = null
+          applyBox()
+          probeTick = PROBE_EVERY - 2 // first look ~0.5 s after the page is ready
           shown = null
           reportStatus()
         }
@@ -176,11 +186,15 @@ class OverlayRenderer(
     val sb = o.optJSONObject("scoreboard")
     val url = sb?.optString("url").orEmpty().trim()
     setScoreboard(url, sb?.optBoolean("visible") == true && url.startsWith("http"))
-    box = Box(
-      x = sb.num("x", 0.0).coerceIn(-100.0, 100.0).toFloat(),
-      y = sb.num("y", 0.0).coerceIn(-100.0, 100.0).toFloat(),
-      scale = sb.num("scale", 1.0).coerceIn(0.3, 1.0).toFloat(),
+    val nextBox = Box(
+      x = sb.num("x", 0.0).coerceIn(-400.0, 400.0).toFloat(),
+      y = sb.num("y", 0.0).coerceIn(-400.0, 400.0).toFloat(),
+      scale = sb.num("scale", 1.0).coerceIn(0.3, MAX_SCALE.toDouble()).toFloat(),
     )
+    if (nextBox != box) {
+      box = nextBox
+      applyBox()
+    }
 
     // The layer page draws only logos, images and text.
     val items = o.optJSONArray("items") ?: JSONArray()
@@ -209,6 +223,8 @@ class OverlayRenderer(
     if (url != scoreUrl) {
       scoreUrl = url
       scoreBounds = null
+      appliedBox = null
+      lastProbe = null
       probeTick = 0
       scoreReady = false
       scoreError = false
@@ -252,11 +268,8 @@ class OverlayRenderer(
     bmp.eraseColor(Color.TRANSPARENT)
     val canvas = Canvas(bmp)
     if (scoreVisible && scoreReady && scoreView.width > 0) {
-      val save = canvas.save()
-      canvas.translate(box.x / 100f * PX_W, box.y / 100f * PX_H)
-      canvas.scale(box.scale, box.scale)
+      // The page places and sizes itself (applyBox), so it is drawn 1:1.
       runCatching { scoreView.draw(canvas) }
-      canvas.restoreToCount(save)
     }
     if (layersVisible && layerPageReady && layerView.width > 0) runCatching { layerView.draw(canvas) }
     val prev = shown
@@ -266,8 +279,30 @@ class OverlayRenderer(
     next = 1 - next // draw into the other buffer next time; the GL thread may still read this one
   }
 
+  /**
+   * Places and sizes the scoreboard inside its own page with a CSS transform on <html>. Chrome then
+   * draws the strip at its real size, sharp even when enlarged; drawing the WebView through a
+   * scaled Canvas instead blurs it and, past 100% on the phone, drew nothing at all.
+   */
+  private fun applyBox() {
+    if (!scoreReady) return
+    val b = box
+    val f = { v: Float -> String.format(Locale.US, "%.4f", v) }
+    val css = "html{transform-origin:0 0!important;" +
+      "transform:translate(${f(b.x)}vw,${f(b.y)}vh) scale(${f(b.scale)})!important;overflow:hidden!important}"
+    val js = "(()=>{let s=document.getElementById('__nxlBox');" +
+      "if(!s){s=document.createElement('style');s.id='__nxlBox';(document.head||document.documentElement).appendChild(s)}" +
+      "s.textContent='$css'})()"
+    scoreView.evaluateJavascript(js) {
+      appliedBox = b
+      lastProbe = null // measure again once the strip holds still in its new place
+      shown = null
+    }
+  }
+
   /** Finds the strip's box in a small drawing of the scoreboard page (every couple of seconds). */
   private fun measureScore() {
+    val b = appliedBox ?: return
     probe.eraseColor(Color.TRANSPARENT)
     val c = Canvas(probe)
     c.scale(PROBE_W.toFloat() / PX_W, PROBE_H.toFloat() / PX_H)
@@ -288,20 +323,26 @@ class OverlayRenderer(
         }
       }
     }
+    // A strip pushed partly off the picture gives its visible part: still the right thing to grab.
+    // Measured on the picture; turn it back into the strip's place inside the page.
     val found = if (maxX < 0) null else floatArrayOf(
-      minX.toFloat() / PROBE_W,
-      minY.toFloat() / PROBE_H,
-      (maxX - minX + 1).toFloat() / PROBE_W,
-      (maxY - minY + 1).toFloat() / PROBE_H,
+      (minX.toFloat() / PROBE_W - b.x / 100f) / b.scale,
+      (minY.toFloat() / PROBE_H - b.y / 100f) / b.scale,
+      (maxX - minX + 1).toFloat() / PROBE_W / b.scale,
+      (maxY - minY + 1).toFloat() / PROBE_H / b.scale,
     )
-    val old = scoreBounds
-    val changed = (old == null) != (found == null) ||
-      (old != null && found != null && old.indices.any { kotlin.math.abs(old[it] - found[it]) > 0.004f })
-    if (changed) {
+    // Report only a box seen twice in a row, so a strip still sliding in isn't taken as its place.
+    val steady = same(found, lastProbe)
+    lastProbe = found
+    if (steady && !same(found, scoreBounds)) {
       scoreBounds = found
       reportStatus()
     }
   }
+
+  private fun same(a: FloatArray?, b: FloatArray?): Boolean =
+    if (a == null || b == null) a == null && b == null
+    else a.indices.all { kotlin.math.abs(a[it] - b[it]) <= 0.004f }
 
   fun pause() {
     main.removeCallbacks(tick)
@@ -327,6 +368,7 @@ class OverlayRenderer(
     const val PX_W = 1440
     const val PX_H = 810
     const val CAPTURE_INTERVAL_MS = 250L
+    const val MAX_SCALE = 3f
     const val PROBE_W = 384
     const val PROBE_H = 216
     const val PROBE_EVERY = 8 // captures, about every 2 seconds

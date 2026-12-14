@@ -37,7 +37,11 @@ import {
   composeScene,
   loadItems,
   loadScenes,
+  autoFitScoreboard,
+  DEFAULT_SB_BOX,
+  loadFittedUrl,
   loadScoreboardBox,
+  saveFittedUrl,
   saveScoreboardBox,
   type ScoreboardBox,
   saveItems,
@@ -174,6 +178,21 @@ export default function App() {
     setSbBox(b);
     saveScoreboardBox(b);
   };
+  // Where the strip is inside the scoreboard page, once the app has measured this link.
+  const bounds = state.scoreboardBounds;
+  const strip = bounds && (!bounds.url || bounds.url === settings.overlayUrl) ? bounds : null;
+  // "Reset" puts the scoreboard back here: its designed size and place (smaller only if too big).
+  const sbHome = strip ? autoFitScoreboard(strip) : DEFAULT_SB_BOX;
+  // A new scoreboard link starts at its own designed size and place, not where the last one was
+  // moved to (the app may not be able to measure a strip that was pushed off the picture).
+  useEffect(() => {
+    const url = settings.overlayUrl;
+    if (!url || loadFittedUrl() === url) return;
+    saveFittedUrl(url);
+    // eslint-disable-next-line react/set-state-in-effect -- the link can change from many places
+    setSbBox(DEFAULT_SB_BOX);
+    saveScoreboardBox(DEFAULT_SB_BOX);
+  }, [settings.overlayUrl]);
   const updateScenes = (next: SavedScene[]) => {
     setScenes(next);
     saveScenes(next);
@@ -470,7 +489,8 @@ export default function App() {
         items={items}
         onItems={updateItems}
         scoreboardBox={sbBox}
-        stripBounds={state.scoreboardBounds ?? null}
+        stripBounds={strip}
+        scoreboardHome={sbHome}
         onScoreboardBox={updateSbBox}
         onMove={(id) => {
           setPanel(null);
@@ -497,7 +517,8 @@ export default function App() {
         <LayoutEditor
           items={items}
           scoreboard={scene.scoreboard.visible ? sbBox : null}
-          stripBounds={state.scoreboardBounds ?? null}
+          stripBounds={strip}
+          scoreboardHome={sbHome}
           onScoreboard={updateSbBox}
           selectedId={editing}
           onSelect={setEditing}

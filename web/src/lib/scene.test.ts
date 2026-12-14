@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   composeScene,
+  autoFitScoreboard,
   DEFAULT_SB_BOX,
   fitScoreboard,
   scaleScoreboard,
@@ -136,5 +137,20 @@ describe('picture', () => {
   it('adds no browser filter when nothing changed', () => {
     expect(pictureCssFilter(NEUTRAL)).toBe('none')
     expect(pictureCssFilter({ ...NEUTRAL, warmth: 50 })).toContain('sepia')
+  })
+})
+
+describe('first place of a scoreboard', () => {
+  it('keeps a strip that fits at its designed size and place', () => {
+    expect(autoFitScoreboard({ x: 0.05, y: 0.85, w: 0.33, h: 0.1 })).toEqual(DEFAULT_SB_BOX)
+    expect(autoFitScoreboard({ x: 0.08, y: 0.8, w: 0.8, h: 0.16 })).toEqual(DEFAULT_SB_BOX)
+  })
+  it('shrinks a strip wider than the picture around its middle', () => {
+    const b = autoFitScoreboard({ x: 0, y: 0.8, w: 1, h: 0.2 })
+    expect(b.scale).toBeCloseTo(0.98)
+    expect(b.x + 100 * b.scale * 0.5).toBeCloseTo(50)
+  })
+  it('allows enlarging up to three times', () => {
+    expect(fitScoreboard({ x: 0, y: 0, scale: 5 }).scale).toBe(3)
   })
 })
