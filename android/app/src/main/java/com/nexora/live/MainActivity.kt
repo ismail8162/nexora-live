@@ -1,0 +1,334 @@
+package com.nexora.live
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import org.json.JSONObject
+
+/**
+ * Thin shell: camera preview (SurfaceView) at the back, the NEXORA Live web app in a transparent
+ * WebView on top. Everything the user touches is the web app; this class only does what a
+ * browser can't: camera, mic, overlay mixing and RTMPS.
+ */
+class MainActivity : Activity(), WebBridge.Host {
+
+  private lateinit var keys: SecureKeyStore
+  private lateinit var controller: StreamController
+  private lateinit var overlay: OverlayRenderer
+  private lateinit var preview: SurfaceView
+  private lateinit var ui: WebView
+
+  private val main = Handler(Looper.getMainLooper())
+  @Volatile private var trusted = false
+  @Volatile private var overlayStatus = "none"
+  private var surfaceReady = false
+
+  // ---------------------------------------------------------------- lifecycle
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      window.attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+    }
+    WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+
+    keys = SecureKeyStore(this)
+    controller = StreamController(this, onChange = ::pushState, onToast = ::pushToast)
+    overlay = OverlayRenderer(this, controller.stream.getGlInterface()) { status ->
+      overlayStatus = status
+      pushState()
+    }
+
+    val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+    // Order matters: overlay page first (hidden behind the camera surface), then camera, then UI.
+    root.addView(overlay.webView, overlay.layoutParams())
+    preview = SurfaceView(this)
+    root.addView(preview, matchParent())
+    ui = createUiWebView()
+    root.addView(ui, matchParent())
+    setContentView(root)
+    hideSystemBars()
+
+    preview.holder.addCallback(object : SurfaceHolder.Callback {
+      override fun surfaceCreated(holder: SurfaceHolder) {
+        surfaceReady = true
+        startPreviewIfReady()
+      }
+
+      override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        controller.setPreviewSize(width, height)
+      }
+
+      override fun surfaceDestroyed(holder: SurfaceHolder) {
+        surfaceReady = false
+        controller.stopPreview()
+      }
+    })
+
+    if (hasAvPermissions()) onPermissionsReady()
+    else requestPermissions(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO), REQ_PERMS)
+
+    ui.loadUrl(BuildConfig.WEB_URL)
+  }
+
+  override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+    super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    if (requestCode != REQ_PERMS) return
+    if (hasAvPermissions()) onPermissionsReady()
+    else pushToast("NEXORA Live needs camera and microphone permission. Allow it in phone Settings > Apps.", true)
+  }
+
+  override fun onResume() {
+    super.onResume()
+    hideSystemBars()
+    ui.onResume()
+    overlay.webView.onResume()
+    overlay.resume()
+  }
+
+  override fun onPause() {
+    // While live, keep the overlay page running so the stream keeps its scoreboard.
+    if (controller.status == "idle" || controller.status == "error") {
+      overlay.pause()
+      overlay.webView.onPause()
+    }
+    ui.onPause()
+    super.onPause()
+  }
+
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (hasFocus) hideSystemBars()
+  }
+
+  @Deprecated("Deprecated in Java")
+  override fun onBackPressed() {
+    if (controller.stream.isStreaming) {
+      pushToast("Stop the live stream before leaving.", false)
+      return
+    }
+    @Suppress("DEPRECATION")
+    super.onBackPressed()
+  }
+
+  override fun onDestroy() {
+    controller.release()
+    overlay.release()
+    ui.removeJavascriptInterface(JS_NAME)
+    ui.destroy()
+    super.onDestroy()
+  }
+
+  // ---------------------------------------------------------------- setup helpers
+
+  private fun onPermissionsReady() {
+    if (!controller.prepared && !controller.prepare()) {
+      pushToast("This phone could not set up the camera or microphone at 720p.", true)
+      return
+    }
+    startPreviewIfReady()
+  }
+
+  private fun startPreviewIfReady() {
+    if (!surfaceReady || !controller.prepared) return
+    controller.startPreview(preview)
+    controller.setPreviewSize(preview.width, preview.height)
+    overlay.attachToStream()
+  }
+
+  @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+  private fun createUiWebView(): WebView = WebView(this).apply {
+    setBackgroundColor(Color.TRANSPARENT)
+    with(settings) {
+      javaScriptEnabled = true
+      domStorageEnabled = true
+      mediaPlaybackRequiresUserGesture = true
+      allowFileAccess = false
+      allowContentAccess = false
+      setSupportZoom(false)
+      builtInZoomControls = false
+      setSupportMultipleWindows(false)
+    }
+    addJavascriptInterface(WebBridge(this@MainActivity), JS_NAME)
+    webViewClient = object : WebViewClient() {
+      override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+        if (!request.isForMainFrame) return false
+        if (isTrustedUrl(request.url.toString())) return false
+        // Any other link opens in the phone's browser, never inside the bridged WebView.
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, request.url)) }
+        return true
+      }
+
+      override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+        trusted = isTrustedUrl(url)
+      }
+
+      override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+        trusted = isTrustedUrl(url)
+      }
+
+      override fun onPageFinished(view: WebView, url: String) {
+        trusted = isTrustedUrl(url)
+        pushState()
+      }
+
+      override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+        if (!request.isForMainFrame) return
+        trusted = false
+        view.loadDataWithBaseURL(null, offlinePage(), "text/html", "utf-8", null)
+      }
+    }
+  }
+
+  private fun isTrustedUrl(url: String?): Boolean {
+    val uri = runCatching { Uri.parse(url ?: return false) }.getOrNull() ?: return false
+    if (uri.scheme != "https") return false
+    val port = if (uri.port == -1) "" else ":${uri.port}"
+    val origin = "https://${uri.host}$port"
+    return BuildConfig.TRUSTED_ORIGINS.contains(origin)
+  }
+
+  private fun offlinePage(): String = """
+    <html><body style="margin:0;background:#09090a;color:#ececef;font-family:sans-serif;display:flex;
+    align-items:center;justify-content:center;height:100vh;text-align:center">
+    <div><h2 style="margin:0 0 8px">No internet</h2>
+    <p style="color:#8a8a93;margin:0 0 20px">NEXORA Live needs internet to open.</p>
+    <a href="${BuildConfig.WEB_URL}" style="background:#8b74ff;color:#0b0b0d;padding:12px 22px;border-radius:10px;
+    text-decoration:none;font-weight:600">Try again</a></div></body></html>
+  """.trimIndent()
+
+  private fun hideSystemBars() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      window.setDecorFitsSystemWindows(false)
+      window.insetsController?.let {
+        it.hide(WindowInsets.Type.systemBars())
+        it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+      }
+    } else {
+      @Suppress("DEPRECATION")
+      window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        or View.SYSTEM_UI_FLAG_FULLSCREEN
+        or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+        or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN)
+    }
+  }
+
+  private fun hasAvPermissions() =
+    checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED &&
+      checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+  private fun matchParent() =
+    FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+
+  // ---------------------------------------------------------------- native -> web
+
+  private fun pushState() {
+    sendEvent(JSONObject().put("type", "state").put("state", JSONObject(stateJson())))
+  }
+
+  private fun pushToast(text: String, isError: Boolean) {
+    sendEvent(JSONObject().put("type", "toast").put("text", text).put("level", if (isError) "error" else "info"))
+  }
+
+  private fun sendEvent(event: JSONObject) {
+    main.post {
+      if (!trusted || !::ui.isInitialized) return@post
+      val arg = JSONObject.quote(event.toString())
+      ui.evaluateJavascript("window.nexoraEvent && window.nexoraEvent($arg)", null)
+    }
+  }
+
+  // ---------------------------------------------------------------- WebBridge.Host
+
+  override fun isTrustedPage(): Boolean = trusted
+
+  override fun stateJson(): String = JSONObject()
+    .put("status", controller.status)
+    .put("muted", controller.muted)
+    .put("camera", controller.camera)
+    .put("bitrateKbps", controller.bitrateKbps)
+    .put("liveSince", controller.liveSince)
+    .put("hasSavedKey", keys.has())
+    .put("overlayStatus", overlayStatus)
+    .put("message", controller.message)
+    .put("appVersion", BuildConfig.VERSION_NAME)
+    .toString()
+
+  override fun onUi(block: () -> Unit) {
+    main.post(block)
+  }
+
+  override fun startStream(serverUrl: String) {
+    val server = serverUrl.trim()
+    if (!server.startsWith("rtmps://", ignoreCase = true) && !server.startsWith("rtmp://", ignoreCase = true)) {
+      pushToast("Server URL must start with rtmps://", true)
+      return
+    }
+    if (!controller.prepared) {
+      pushToast("Camera is not ready. Allow camera and microphone permission.", true)
+      return
+    }
+    val key = keys.load()
+    if (key.isNullOrEmpty()) {
+      pushToast("Add your Facebook stream key first.", true)
+      pushState()
+      return
+    }
+    controller.start(server, key)
+  }
+
+  override fun stopStream() = controller.stop()
+
+  override fun switchCamera() = controller.switchCamera()
+
+  override fun setMuted(muted: Boolean) = controller.setMuted(muted)
+
+  override fun setOverlay(url: String, visible: Boolean) {
+    val clean = url.trim()
+    // Only web pages; never file:, content:, javascript: or intent: links.
+    if (clean.isNotEmpty() && !clean.startsWith("https://", true) && !clean.startsWith("http://", true)) return
+    overlay.set(clean, visible)
+  }
+
+  override fun saveStreamKey(key: String) {
+    val clean = key.trim()
+    if (clean.isEmpty() || clean.length > 512) return
+    keys.save(clean)
+    pushState()
+    pushToast("Stream key saved on this phone.", false)
+  }
+
+  override fun clearStreamKey() {
+    if (controller.stream.isStreaming) return
+    keys.clear()
+    pushState()
+  }
+
+  private companion object {
+    const val JS_NAME = "NexoraNative"
+    const val REQ_PERMS = 1
+  }
+}

@@ -162,8 +162,8 @@ export default function App() {
           </button>
         }
       >
-        A browser cannot send video to Facebook. Open NEXORA Live from the app installed on your Android phone to go
-        live. You can still set up the overlay here.
+        A browser cannot send video to Facebook. Install the NEXORA Live app on your Android phone and go live from
+        there. You can still set up the overlay here.
       </Dialog>
 
       <ToastView toast={toast} onDone={() => setToast(null)} />
