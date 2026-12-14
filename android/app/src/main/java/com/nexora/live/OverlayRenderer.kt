@@ -309,7 +309,8 @@ class OverlayRenderer(
   private fun boxCss(b: Box): String {
     val f = { v: Float -> String.format(Locale.US, "%.4f", v) }
     return "html{transform-origin:0 0!important;" +
-      "transform:translate(${f(b.x)}vw,${f(b.y)}vh) scale(${f(b.scale)})!important;overflow:hidden!important}"
+      "transform:translate(${f(b.x)}vw,${f(b.y)}vh) scale(${f(b.scale)})!important;overflow:hidden!important}" +
+      CALM_CSS
   }
 
   /** Puts the box style in (back) only when it is missing or different; answers "1" when it did. */
@@ -405,6 +406,16 @@ class OverlayRenderer(
     const val RELOAD_DELAY_MS = 10_000L
     const val EMPTY_LAYERS = """{"scoreboard":{"url":"","visible":false},"items":[]}"""
     val COMPOSITOR_URL = BuildConfig.WEB_URL + "compositor.html"
+
+    /**
+     * No animations, transitions or other GPU layers in the scoreboard page. On the owner's phone a
+     * WebView that is never on screen draws such layers squashed: each time the strip's status line
+     * slid in (every few seconds) the whole strip was drawn squashed at the bottom for a moment.
+     * Values still change, only without the slide; in OBS or a browser the page keeps its animations.
+     */
+    const val CALM_CSS = "*,*::before,*::after{animation-duration:0s!important;animation-delay:0s!important;" +
+      "transition-duration:0s!important;transition-delay:0s!important;will-change:auto!important;" +
+      "backdrop-filter:none!important;-webkit-backdrop-filter:none!important}"
 
     /** Turns every position:fixed box into position:absolute, now and whenever the page changes. */
     const val UNFIX_SCRIPT = """(() => {
