@@ -389,7 +389,13 @@ export default function App() {
           {!native && (
             <div className="pointer-events-auto glass flex max-w-xs items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] text-fg-2">
               <Smartphone size={15} className="shrink-0 text-accent-text" />
-              Browser preview. Go Live works in the NEXORA Live phone app.
+              <span>
+                Browser preview. Go Live works in the{" "}
+                <a href="/download/" className="font-semibold text-accent-text underline">
+                  NEXORA Live Android app
+                </a>
+                .
+              </span>
             </div>
           )}
 

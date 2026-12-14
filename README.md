@@ -1,12 +1,47 @@
-# NEXORA Live
+# NEXORA Live – Free Facebook Live App for Android with a Cricket Scoreboard Overlay
 
-Go live on Facebook from an Android phone, with the NEXORA Scoreboard overlay mixed into the video.
+Go live on Facebook from your Android phone, with a **live cricket scoreboard** on the video. The score,
+batters and bowler change with every ball, and you can add your logo, text and viewers' comments.
+
+**[⬇ Download the Android app (APK)](https://github.com/ismail8162/nexora-live/releases/latest)** ·
+**[Website](https://nexora-live-app.web.app/download/)** · Free · Android 7.0 or newer · No watermark
+
+![NEXORA Live: Facebook Live with a live cricket scoreboard](web/public/og.png)
+
+## Features
+
+- **Facebook Live** with a stream key, or log in with Facebook and go live on your Page with one tap
+- **Live scoreboard overlay** from [NEXORA Scoreboard](https://nexora-scoreboard.web.app/), updated every ball
+- **Logos, images and text** on the video: move, resize, show or hide
+- **720p / 1080p, 30 / 60 FPS**, auto bitrate and auto reconnect on weak internet
+- **Facebook comments** shown on the video
+- **Scenes**: save overlay layouts and switch with one tap
+- **Record to phone** while streaming, or on its own
+- **Screen share** instead of the camera, and **background music**
+- **Camera controls**: zoom, torch, tap to focus, exposure, stabilisation, picture looks and effects
+
+## How to go live
+
+1. Download the APK from [Releases](https://github.com/ismail8162/nexora-live/releases/latest) on your Android phone and install it.
+2. Copy your overlay link from NEXORA Scoreboard and paste it in Settings.
+3. Add your Facebook stream key, or log in with Facebook, and tap **LIVE**.
+
+**Roman Urdu:** Mobile se Facebook par cricket match live karein, score board ke saath. APK install karein,
+scoreboard ka link lagayein aur LIVE dabayein.
+
+**اردو:** نیکسورا لائیو ایک مفت اینڈرائیڈ ایپ ہے جس سے آپ موبائل سے فیس بک پر کرکٹ میچ لائیو کر سکتے ہیں، اور ویڈیو پر لائیو اسکور بورڈ دکھا سکتے ہیں۔
+
+NEXORA Live is not made by or affiliated with Meta or Facebook.
+
+---
+
+## For developers
 
 - `web/` — the app itself (React + Vite + Tailwind). Hosted free on Firebase: https://nexora-live-app.web.app
 - `android/` — thin Kotlin shell (camera, mic, overlay mixing, RTMPS via RootEncoder). It loads the web app
   in a transparent WebView over the camera preview. Browsers cannot send RTMPS, so going live needs the shell.
 
-## Web app
+### Web app
 
 ```
 cd web
@@ -18,12 +53,12 @@ npm run deploy       # build + deploy to the nexora-live-app Hosting site only
 
 `dev-overlay.html` is a test overlay for `npm run dev` only (not deployed).
 
-## Bridge (web ⇄ Android)
+### Bridge (web ⇄ Android)
 
 Defined in `web/src/lib/bridge.ts`. The shell injects `window.NexoraNative` only on the NEXORA Live
 Firebase domain, and pushes `{type:'state'|'toast'}` JSON to `window.nexoraEvent`.
 The stream key goes one way (web → phone), is stored encrypted on the phone and never returned to JS.
 
-## Never commit
+### Never commit
 
 Stream keys, signing keystores (`*.jks`, `*.keystore`), `keystore.properties`, `local.properties`.

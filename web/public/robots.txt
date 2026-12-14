@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /compositor.html
+
+Sitemap: https://nexora-live-app.web.app/sitemap.xml
