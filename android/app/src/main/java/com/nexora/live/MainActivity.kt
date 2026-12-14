@@ -6,11 +6,14 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.OpenableColumns
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
@@ -48,6 +51,12 @@ class MainActivity : Activity(), WebBridge.Host {
   private lateinit var controls: CameraControls
   private lateinit var effects: VideoEffects
   private lateinit var recorder: Recorder
+  private lateinit var music: MusicLibrary
+  private var projection: MediaProjection? = null
+  /** Between the user's "Start now" for screen cast and the screen actually being used. */
+  private var screenStarting = false
+  private var serviceScreen = false
+  private val screenOn get() = controller.videoSourceName == "screen"
   /** Last quality the web app asked for (the phone may be using a fallback). */
   private var requestedQuality: VideoQuality? = null
   private var fileCallback: ValueCallback<Array<Uri>>? = null
@@ -84,10 +93,13 @@ class MainActivity : Activity(), WebBridge.Host {
     effects = VideoEffects(controller.stream.getGlInterface(), overlay)
     controls = CameraControls(this, controller.stream)
     recorder = Recorder(this, controller.stream, onChange = ::pushState, onToast = ::pushToast)
+    music = MusicLibrary(this)
+    controller.music.volume = music.volume / 100f
+    controller.music.loop = music.loop
 
     val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
     // Order matters: overlay page first (hidden behind the camera surface), then camera, then UI.
-    root.addView(overlay.webView, overlay.layoutParams())
+    overlay.views.forEach { root.addView(it, overlay.layoutParams()) }
     preview = SurfaceView(this)
     root.addView(preview, matchParent())
     ui = createUiWebView()
@@ -107,6 +119,9 @@ class MainActivity : Activity(), WebBridge.Host {
 
       override fun surfaceDestroyed(holder: SurfaceHolder) {
         surfaceReady = false
+        // A screen cast that is not live or recording ends when the app is left
+        // (Android lets one screen-capture permission start only once).
+        if (screenOn && !busy()) stopScreenCast()
         controller.stopPreview()
       }
     })
@@ -134,7 +149,6 @@ class MainActivity : Activity(), WebBridge.Host {
     super.onResume()
     hideSystemBars()
     ui.onResume()
-    overlay.webView.onResume()
     overlay.resume()
   }
 
@@ -142,7 +156,6 @@ class MainActivity : Activity(), WebBridge.Host {
     // While live or recording, keep the overlay page running so the video keeps its scoreboard.
     if (!busy()) {
       overlay.pause()
-      overlay.webView.onPause()
     }
     ui.onPause()
     super.onPause()
@@ -167,13 +180,22 @@ class MainActivity : Activity(), WebBridge.Host {
   override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
     @Suppress("DEPRECATION")
     super.onActivityResult(requestCode, resultCode, data)
-    if (requestCode != REQ_FILE) return
-    fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data))
-    fileCallback = null
+    when (requestCode) {
+      REQ_FILE -> {
+        fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data))
+        fileCallback = null
+      }
+      REQ_SCREEN -> onScreenConsent(resultCode, data)
+      REQ_MUSIC -> onMusicPicked(resultCode, data)
+    }
   }
 
   override fun onDestroy() {
     main.removeCallbacks(reapplyCamera)
+    projection?.let { p ->
+      projection = null
+      runCatching { p.stop() }
+    }
     recorder.release()
     if (serviceOn) LiveService.stop(this)
     updater.release()
@@ -200,7 +222,12 @@ class MainActivity : Activity(), WebBridge.Host {
 
   private fun startPreviewIfReady() {
     if (!surfaceReady || !controller.prepared) return
-    controller.startPreview(preview)
+    if (runCatching { controller.startPreview(preview) }.isFailure) {
+      if (screenOn) {
+        stopScreenCast()
+        runCatching { controller.startPreview(preview) }
+      }
+    }
     controller.setPreviewSize(preview.width, preview.height)
     effects.rebuild()
     scheduleCameraReapply()
@@ -214,16 +241,98 @@ class MainActivity : Activity(), WebBridge.Host {
 
   private fun busy() = controller.stream.isStreaming || recorder.recording
 
-  /** Foreground service while live or recording, so it keeps going with the screen off. */
+  /**
+   * Foreground service while live, recording or casting the screen, so it keeps going with the
+   * screen off. Restarted with the right type when the screen cast starts or ends.
+   */
   private fun syncService() {
-    val need = busy()
-    if (need && !serviceOn) {
-      runCatching { LiveService.start(this, if (controller.stream.isStreaming) "You are live" else "Recording") }
+    val wantScreen = screenOn || screenStarting
+    val need = busy() || wantScreen
+    if (need && (!serviceOn || serviceScreen != wantScreen)) {
+      val text = when {
+        controller.stream.isStreaming -> "You are live"
+        recorder.recording -> "Recording"
+        else -> "Sharing your screen"
+      }
+      runCatching { LiveService.start(this, text, wantScreen) }
       serviceOn = true
+      serviceScreen = wantScreen
     } else if (!need && serviceOn) {
       LiveService.stop(this)
       serviceOn = false
+      serviceScreen = false
     }
+  }
+
+  // ---------------------------------------------------------------- screen cast
+
+  private fun onScreenConsent(resultCode: Int, data: Intent?) {
+    if (resultCode != RESULT_OK || data == null) {
+      pushToast("Screen cast was not started.", false)
+      return
+    }
+    // Android 10+ needs a running screen-capture service before the permission can be used.
+    screenStarting = true
+    syncService()
+    waitForProjectionService(resultCode, data, 0)
+  }
+
+  private fun waitForProjectionService(resultCode: Int, data: Intent, tries: Int) {
+    when {
+      LiveService.projectionReady -> beginScreenCast(resultCode, data)
+      tries < 30 -> main.postDelayed({ waitForProjectionService(resultCode, data, tries + 1) }, 100)
+      else -> failScreenCast()
+    }
+  }
+
+  private fun beginScreenCast(resultCode: Int, data: Intent) {
+    val p = runCatching {
+      getSystemService(MediaProjectionManager::class.java).getMediaProjection(resultCode, data)
+    }.getOrNull() ?: return failScreenCast()
+    projection = p
+    screenStarting = false
+    if (!controller.useScreen(p) { stopScreenCast() }) {
+      projection = null
+      runCatching { p.stop() }
+      return failScreenCast()
+    }
+    syncService()
+    pushState()
+    pushToast("Screen cast is on. Go live, then open the app you want to show.", false)
+  }
+
+  private fun failScreenCast() {
+    screenStarting = false
+    syncService()
+    pushState()
+    pushToast("This phone did not allow screen cast.", true)
+  }
+
+  // ---------------------------------------------------------------- music
+
+  private fun onMusicPicked(resultCode: Int, data: Intent?) {
+    val uri = data?.data
+    if (resultCode != RESULT_OK || uri == null) return
+    runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+    val name = runCatching {
+      contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+        if (it.moveToFirst()) it.getString(0) else null
+      }
+    }.getOrNull() ?: "Song"
+    if (music.add(name.substringBeforeLast('.'), uri) == null) {
+      pushToast("Up to ${MusicLibrary.MAX_TRACKS} songs. Remove one to add another.", true)
+    }
+    pushState()
+  }
+
+  private fun musicJson(): JSONObject {
+    val tracks = org.json.JSONArray()
+    music.tracks().forEach { tracks.put(JSONObject().put("id", it.id).put("name", it.name)) }
+    return JSONObject()
+      .put("tracks", tracks)
+      .put("playingId", controller.music.playingId)
+      .put("volume", music.volume)
+      .put("loop", music.loop)
   }
 
   @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
@@ -374,6 +483,8 @@ class MainActivity : Activity(), WebBridge.Host {
         .put("fps", controller.quality.fps)
         .put("targetKbps", controller.targetKbps),
     )
+    .put("videoSource", controller.videoSourceName)
+    .put("music", musicJson())
     .put("recording", recorder.recording)
     .put("recordingSince", recorder.since)
     .put("cameraControls", controls.toJson())
@@ -412,6 +523,10 @@ class MainActivity : Activity(), WebBridge.Host {
   override fun stopStream() = controller.stop()
 
   override fun switchCamera() {
+    if (screenOn) {
+      pushToast("Stop the screen cast to use the camera.", false)
+      return
+    }
     controller.switchCamera()
     scheduleCameraReapply()
   }
@@ -486,6 +601,75 @@ class MainActivity : Activity(), WebBridge.Host {
 
   override fun stopRecording() = recorder.stop()
 
+  override fun startScreenCast() {
+    if (screenOn || screenStarting) return
+    if (!controller.prepared) {
+      pushToast("Camera and microphone are not ready yet.", true)
+      return
+    }
+    try {
+      @Suppress("DEPRECATION")
+      startActivityForResult(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent(), REQ_SCREEN)
+    } catch (_: Exception) {
+      pushToast("This phone cannot cast its screen.", true)
+    }
+  }
+
+  override fun stopScreenCast() {
+    if (!screenOn && projection == null) return
+    controller.useCamera()
+    projection?.let { p ->
+      projection = null // set first: stopping calls back into this method
+      runCatching { p.stop() }
+    }
+    syncService()
+    scheduleCameraReapply()
+    pushState()
+  }
+
+  override fun pickMusic() {
+    val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*")
+    try {
+      @Suppress("DEPRECATION")
+      startActivityForResult(pick, REQ_MUSIC)
+    } catch (_: Exception) {
+      pushToast("Could not open the file picker.", true)
+    }
+  }
+
+  override fun playMusic(id: String) {
+    val t = music.find(id) ?: return
+    controller.music.volume = music.volume / 100f
+    controller.music.loop = music.loop
+    controller.music.play(t.id, t.uri)
+    pushState()
+  }
+
+  override fun stopMusic() {
+    controller.music.stop()
+    pushState()
+  }
+
+  override fun removeMusic(id: String) {
+    if (controller.music.playingId == id) controller.music.stop()
+    music.remove(id)?.let { t ->
+      runCatching { contentResolver.releasePersistableUriPermission(t.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+    }
+    pushState()
+  }
+
+  override fun setMusicVolume(value: Int) {
+    music.volume = value
+    controller.music.volume = value.coerceIn(0, 100) / 100f
+    pushState()
+  }
+
+  override fun setMusicLoop(on: Boolean) {
+    music.loop = on
+    controller.music.loop = on
+    pushState()
+  }
+
   override fun saveStreamKey(key: String) {
     val clean = key.trim()
     if (clean.isEmpty() || clean.length > 512) return
@@ -501,7 +685,7 @@ class MainActivity : Activity(), WebBridge.Host {
   }
 
   override fun setVideoConfig(mode: String, height: Int, fps: Int) {
-    if (busy()) return
+    if (busy() || screenOn || screenStarting) return
     val wanted = VideoQuality.from(mode, height, fps)
     if (wanted == requestedQuality && controller.prepared) return // already set up for this
     requestedQuality = wanted
@@ -531,6 +715,8 @@ class MainActivity : Activity(), WebBridge.Host {
     const val REQ_PERMS = 1
     const val REQ_STORAGE = 2
     const val REQ_FILE = 3
+    const val REQ_SCREEN = 4
+    const val REQ_MUSIC = 5
     const val MAX_SCENE_CHARS = 64_000
   }
 }

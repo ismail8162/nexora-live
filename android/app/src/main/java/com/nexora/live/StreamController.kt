@@ -1,13 +1,14 @@
 package com.nexora.live
 
 import android.content.Context
+import android.media.projection.MediaProjection
 import android.os.Handler
 import android.os.Looper
 import android.view.SurfaceView
 import com.pedro.common.ConnectChecker
 import com.pedro.common.StreamingStatsReport
-import com.pedro.encoder.input.sources.audio.MicrophoneSource
 import com.pedro.encoder.input.sources.video.Camera2Source
+import com.pedro.encoder.input.sources.video.ScreenSource
 import com.pedro.library.generic.GenericStream
 import com.pedro.library.util.QueueAwareBitrateAdapter
 
@@ -16,23 +17,32 @@ import com.pedro.library.util.QueueAwareBitrateAdapter
  * All state changes happen on the main thread; [onChange] is called after each one.
  */
 class StreamController(
-  context: Context,
+  private val context: Context,
   private val onChange: () -> Unit,
   private val onToast: (text: String, isError: Boolean) -> Unit,
 ) : ConnectChecker {
 
-  val stream = GenericStream(context, this).apply {
+  private val main = Handler(Looper.getMainLooper())
+
+  /** Background music mixed into the microphone (see MusicMixer.kt). */
+  val music = MusicDecoder(
+    context.applicationContext,
+    onEnded = { main.post { onChange() } },
+    onError = { text -> main.post { onToast(text, true); onChange() } },
+  )
+
+  val stream = GenericStream(context, this, Camera2Source(context), MusicAudioSource(music)).apply {
     getGlInterface().autoHandleOrientation = true
     getStreamClient().setReTries(RETRIES)
     // RootEncoder logs can include the full URL, and the URL contains the stream key.
     getStreamClient().setLogs(false)
   }
 
-  private val main = Handler(Looper.getMainLooper())
-
   @Volatile var status = "idle"; private set
   @Volatile var muted = false; private set
   @Volatile var camera = "back"; private set
+  /** "camera" or "screen" (screen cast). */
+  @Volatile var videoSourceName = "camera"; private set
   @Volatile var bitrateKbps = 0L; private set
   @Volatile var liveSince = 0L; private set
   @Volatile var message = ""; private set
@@ -123,6 +133,32 @@ class StreamController(
     onChange()
   }
 
+  /** Sends the phone screen instead of the camera. Returns false if the phone refused. */
+  fun useScreen(projection: MediaProjection, onStopped: () -> Unit): Boolean {
+    val callback = object : MediaProjection.Callback() {
+      override fun onStop() {
+        main.post(onStopped)
+      }
+    }
+    return try {
+      stream.changeVideoSource(ScreenSource(context, projection, callback))
+      videoSourceName = "screen"
+      onChange()
+      true
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  /** Back to the (back) camera after a screen cast. */
+  fun useCamera() {
+    if (videoSourceName == "camera") return
+    runCatching { stream.changeVideoSource(Camera2Source(context)) }
+    videoSourceName = "camera"
+    camera = "back"
+    onChange()
+  }
+
   fun switchCamera() {
     (stream.videoSource as? Camera2Source)?.let {
       it.switchCamera()
@@ -132,7 +168,7 @@ class StreamController(
   }
 
   fun setMuted(mute: Boolean) {
-    (stream.audioSource as? MicrophoneSource)?.let {
+    (stream.audioSource as? MusicAudioSource)?.let {
       if (mute) it.mute() else it.unMute()
       muted = mute
       onChange()
@@ -141,6 +177,7 @@ class StreamController(
 
   fun release() {
     userStopped = true
+    music.stop()
     if (stream.isRecording) runCatching { stream.stopRecord() }
     if (stream.isStreaming) stream.stopStream()
     stopPreview()

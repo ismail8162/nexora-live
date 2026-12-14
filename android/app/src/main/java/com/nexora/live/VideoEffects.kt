@@ -3,6 +3,8 @@ package com.nexora.live
 import com.pedro.encoder.input.gl.render.filters.BaseFilterRender
 import com.pedro.encoder.input.gl.render.filters.BrightnessFilterRender
 import com.pedro.encoder.input.gl.render.filters.ContrastFilterRender
+import com.pedro.encoder.input.gl.render.filters.GreyScaleFilterRender
+import com.pedro.encoder.input.gl.render.filters.SepiaFilterRender
 import com.pedro.encoder.input.gl.render.filters.SaturationFilterRender
 import com.pedro.encoder.input.gl.render.filters.SharpnessFilterRender
 import com.pedro.encoder.input.gl.render.filters.TemperatureFilterRender
@@ -16,6 +18,8 @@ data class Picture(
   val saturation: Int = 0,
   val sharpness: Int = 0,
   val warmth: Int = 0,
+  /** "none", "bw" (black & white) or "sepia". */
+  val effect: String = "none",
 ) {
   companion object {
     fun from(json: String): Picture = runCatching {
@@ -26,8 +30,11 @@ data class Picture(
         saturation = o.optInt("saturation").coerceIn(-100, 100),
         sharpness = o.optInt("sharpness").coerceIn(0, 100),
         warmth = o.optInt("warmth").coerceIn(-100, 100),
+        effect = o.optString("effect", "none").takeIf { it in EFFECTS } ?: "none",
       )
     }.getOrDefault(Picture())
+
+    val EFFECTS = setOf("none", "bw", "sepia")
   }
 }
 
@@ -62,6 +69,8 @@ class VideoEffects(private val gl: GlStreamInterface, private val overlay: Overl
   }
 
   private fun activeKeys(p: Picture) = buildList {
+    if (p.effect == "bw") add("bw")
+    if (p.effect == "sepia") add("sepia")
     if (p.brightness != 0) add("brightness")
     if (p.contrast != 0) add("contrast")
     if (p.saturation != 0) add("saturation")
@@ -74,6 +83,8 @@ class VideoEffects(private val gl: GlStreamInterface, private val overlay: Overl
     "contrast" -> ContrastFilterRender()
     "saturation" -> SaturationFilterRender()
     "warmth" -> TemperatureFilterRender()
+    "bw" -> GreyScaleFilterRender()
+    "sepia" -> SepiaFilterRender()
     else -> SharpnessFilterRender()
   }
 

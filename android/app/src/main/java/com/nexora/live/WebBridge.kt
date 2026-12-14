@@ -34,6 +34,14 @@ class WebBridge(private val host: Host) {
     fun setStabilization(on: Boolean)
     fun startRecording()
     fun stopRecording()
+    fun startScreenCast()
+    fun stopScreenCast()
+    fun pickMusic()
+    fun playMusic(id: String)
+    fun stopMusic()
+    fun removeMusic(id: String)
+    fun setMusicVolume(value: Int)
+    fun setMusicLoop(on: Boolean)
   }
 
   @JavascriptInterface
@@ -95,6 +103,30 @@ class WebBridge(private val host: Host) {
 
   @JavascriptInterface
   fun stopRecording() = guarded { host.stopRecording() }
+
+  @JavascriptInterface
+  fun startScreenCast() = guarded { host.startScreenCast() }
+
+  @JavascriptInterface
+  fun stopScreenCast() = guarded { host.stopScreenCast() }
+
+  @JavascriptInterface
+  fun pickMusic() = guarded { host.pickMusic() }
+
+  @JavascriptInterface
+  fun playMusic(id: String) = guarded { host.playMusic(id) }
+
+  @JavascriptInterface
+  fun stopMusic() = guarded { host.stopMusic() }
+
+  @JavascriptInterface
+  fun removeMusic(id: String) = guarded { host.removeMusic(id) }
+
+  @JavascriptInterface
+  fun setMusicVolume(value: Int) = guarded { host.setMusicVolume(value) }
+
+  @JavascriptInterface
+  fun setMusicLoop(on: Boolean) = guarded { host.setMusicLoop(on) }
 
   private fun guarded(block: () -> Unit) {
     if (!host.isTrustedPage()) return

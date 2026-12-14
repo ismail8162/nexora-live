@@ -28,16 +28,22 @@ class LiveService : Service() {
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     val text = intent?.getStringExtra(EXTRA_TEXT) ?: "NEXORA Live is running"
+    val screen = intent?.getBooleanExtra(EXTRA_SCREEN, false) == true
     val notification = buildNotification(text)
+    projectionReady = false
     try {
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        startForeground(
+      val projection = if (screen) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0
+      when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> startForeground(
           NOTIFICATION_ID, notification,
-          ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+          ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or projection,
         )
-      } else {
-        startForeground(NOTIFICATION_ID, notification)
+        // Android 10: only the screen type exists, and it is required for screen capture.
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && screen ->
+          startForeground(NOTIFICATION_ID, notification, projection)
+        else -> startForeground(NOTIFICATION_ID, notification)
       }
+      projectionReady = screen
     } catch (_: Exception) {
       // Android refused (for example the app was not on screen): streaming still works while the app is open.
       stopSelf()
@@ -48,6 +54,7 @@ class LiveService : Service() {
   }
 
   override fun onDestroy() {
+    projectionReady = false
     releaseLocks()
     super.onDestroy()
   }
@@ -103,9 +110,14 @@ class LiveService : Service() {
     private const val CHANNEL_ID = "live"
     private const val NOTIFICATION_ID = 7
     private const val EXTRA_TEXT = "text"
+    private const val EXTRA_SCREEN = "screen"
 
-    fun start(context: Context, text: String) {
-      val i = Intent(context, LiveService::class.java).putExtra(EXTRA_TEXT, text)
+    /** True once the service runs as a screen-capture service (needed before using MediaProjection). */
+    @Volatile var projectionReady = false
+      private set
+
+    fun start(context: Context, text: String, screen: Boolean = false) {
+      val i = Intent(context, LiveService::class.java).putExtra(EXTRA_TEXT, text).putExtra(EXTRA_SCREEN, screen)
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(i) else context.startService(i)
     }
 
