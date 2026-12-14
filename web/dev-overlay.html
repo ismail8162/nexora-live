@@ -1,0 +1,23 @@
+<!doctype html>
+<!-- Dev-only test overlay (served by `npm run dev`, not part of the build). Transparent page with a score strip. -->
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <style>
+      html, body { margin: 0; background: transparent; width: 1920px; height: 1080px; font-family: system-ui, sans-serif; }
+      .strip { position: absolute; left: 160px; right: 160px; bottom: 60px; height: 96px; display: flex; align-items: center;
+        background: linear-gradient(90deg, #111113ee, #1f1f23ee); border-top: 4px solid #8b74ff; color: #fff; font-size: 44px; font-weight: 700; }
+      .team { padding: 0 40px; } .score { background: #8b74ff; color: #0b0b0d; height: 100%; display: flex; align-items: center; padding: 0 40px; }
+      .info { margin-left: auto; padding: 0 40px; font-size: 32px; color: #c4c4ca; }
+    </style>
+  </head>
+  <body>
+    <div class="strip"><span class="team">LIONS</span><span class="score" id="s">0/0</span><span class="info" id="o">Overs 0.0</span></div>
+    <script>
+      let r = 0, w = 0, b = 0
+      setInterval(() => { r += Math.floor(Math.random() * 5); if (Math.random() < 0.08) w++; b++
+        document.getElementById('s').textContent = r + '/' + w
+        document.getElementById('o').textContent = 'Overs ' + Math.floor(b / 6) + '.' + (b % 6) }, 1500)
+    </script>
+  </body>
+</html>

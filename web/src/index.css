@@ -1,0 +1,124 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/space-grotesk";
+
+/* ---------- NEXORA design tokens (dark, from NEXORA Scoreboard) ---------- */
+:root {
+  --bg: #09090a;
+  --surface: #111113;
+  --surface-2: #17171a;
+  --surface-3: #1f1f23;
+  --border: #232327;
+  --border-strong: #34343a;
+  --text: #ececef;
+  --text-2: #c4c4ca;
+  --muted: #8a8a93;
+  --accent: #8b74ff;
+  --accent-soft: #8b74ff1a;
+  --accent-text: #a897ff;
+  --on-accent: #0b0b0d;
+  --success: #3ccf7f;
+  --danger: #ff5c5c;
+  --danger-soft: #ff5c5c17;
+  --warning: #f0a93b;
+  --warning-soft: #f0a93b17;
+  --live: #ff3b51;
+  --silver-1: #f4f4f6;
+  --silver-2: #9d9da6;
+  /* glass panels floating over the camera picture */
+  --glass: rgb(12 12 14 / 0.62);
+  --glass-border: rgb(255 255 255 / 0.09);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --font-display: "Space Grotesk Variable", "Inter Variable", system-ui, sans-serif;
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+  --color-fg: var(--text);
+  --color-fg-2: var(--text-2);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-text: var(--accent-text);
+  --color-on-accent: var(--on-accent);
+  --color-success: var(--success);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-live: var(--live);
+}
+
+@layer base {
+  html, body, #root { height: 100%; }
+  body {
+    margin: 0;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+    overscroll-behavior: none;
+  }
+  /* Inside the Android app the camera preview is drawn behind this page. */
+  html.native, html.native body { background: transparent; }
+  h1, h2, h3 { font-family: var(--font-display); letter-spacing: -0.02em; }
+  input { user-select: text; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
+}
+
+@layer components {
+  .text-silver {
+    background: linear-gradient(180deg, var(--silver-1) 0%, var(--silver-2) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .tabular { font-variant-numeric: tabular-nums; }
+  .glass {
+    background: var(--glass);
+    border: 1px solid var(--glass-border);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+  }
+  .input {
+    width: 100%;
+    height: 2.75rem;
+    padding: 0 0.85rem;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: 0.875rem;
+    transition: border-color 0.15s;
+  }
+  .input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .input::placeholder { color: var(--muted); }
+  .input[aria-invalid="true"] { border-color: var(--danger); }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem;
+    height: 2.75rem; padding: 0 1rem; border-radius: 10px;
+    font-size: 0.875rem; font-weight: 600; transition: background 0.15s, opacity 0.15s;
+  }
+  .btn:disabled { opacity: 0.45; }
+  .btn-primary { background: var(--accent); color: var(--on-accent); }
+  .btn-ghost { background: var(--surface-3); color: var(--text); }
+  .btn-danger { background: var(--live); color: #fff; }
+  .safe-pad {
+    padding-top: max(0.75rem, env(safe-area-inset-top));
+    padding-right: max(0.75rem, env(safe-area-inset-right));
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+    padding-left: max(0.75rem, env(safe-area-inset-left));
+  }
+}
+
+@keyframes nx-pulse { 0%, 100% { opacity: 1 } 50% { opacity: 0.35 } }
+.animate-live { animation: nx-pulse 1.4s ease-in-out infinite; }

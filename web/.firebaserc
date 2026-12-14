@@ -1,0 +1,12 @@
+{
+  "projects": {
+    "default": "nexora-scoreboard"
+  },
+  "targets": {
+    "nexora-scoreboard": {
+      "hosting": {
+        "live": ["nexora-live-app"]
+      }
+    }
+  }
+}

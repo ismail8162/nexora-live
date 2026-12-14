@@ -1,0 +1,43 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+
+# Web
+node_modules
+dist
+dist-ssr
+*.local
+.firebase/
+
+# Environment files (secrets)
+.env
+.env.*
+!.env.example
+
+# Android
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+
+# Signing keys and secrets: never commit
+*.jks
+*.keystore
+keystore.properties
+signing.properties
+
+# Editor / OS
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+*.sw?
+
+# Local Claude Code / editor tooling
+.claude/
