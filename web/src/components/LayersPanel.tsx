@@ -8,14 +8,16 @@ import {
   ImagePlus,
   Move,
   PanelBottom,
+  RotateCcw,
   Trash2,
   Type,
   Image as ImageIcon,
 } from 'lucide-react'
-import { supportsStudio, type NexoraNative } from '../lib/bridge'
+import { supportsStudio, type NexoraNative, type StripBounds } from '../lib/bridge'
 import { prepareImage, putImage } from '../lib/imageStore'
 import { itemSize } from '../lib/layout'
 import {
+  DEFAULT_SB_BOX,
   fitInside,
   IMAGE_W_MAX,
   IMAGE_W_MIN,
@@ -24,14 +26,18 @@ import {
   newImageItem,
   newTextItem,
   placeAt,
+  scaleScoreboard,
+  SB_SCALE_MIN,
   SPOTS,
   TEXT_BGS,
   TEXT_COLORS,
   TEXT_SIZE_MAX,
   TEXT_SIZE_MIN,
   type OverlayItem,
+  type ScoreboardBox,
   type Spot,
 } from '../lib/scene'
+import { SCOREBOARD_ID } from './LayoutEditor'
 import { Chip, NeedsUpdate, Panel, Section, Slider } from './Panel'
 import { Switch } from './ui'
 
@@ -42,6 +48,9 @@ export function LayersPanel({
   overlayUrl,
   scoreboardVisible,
   onScoreboardVisible,
+  scoreboardBox,
+  stripBounds,
+  onScoreboardBox,
   items,
   onItems,
   onMove,
@@ -54,6 +63,9 @@ export function LayersPanel({
   overlayUrl: string
   scoreboardVisible: boolean
   onScoreboardVisible: (v: boolean) => void
+  scoreboardBox: ScoreboardBox
+  stripBounds: StripBounds | null
+  onScoreboardBox: (b: ScoreboardBox) => void
   items: OverlayItem[]
   onItems: (items: OverlayItem[]) => void
   onMove: (id: string) => void
@@ -62,6 +74,13 @@ export function LayersPanel({
 }) {
   const [selected, setSelected] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+  const sbMoved = scoreboardBox.x !== 0 || scoreboardBox.y !== 0 || scoreboardBox.scale !== 1
+  const remove = (id: string) => {
+    onItems(items.filter((i) => i.id !== id))
+    setConfirmDelete(null)
+    if (selected === id) setSelected(null)
+  }
   const fileRef = useRef<HTMLInputElement>(null)
   const full = items.length >= MAX_ITEMS
   const oldApp = !!native && !supportsStudio(native)
@@ -122,6 +141,45 @@ export function LayersPanel({
             </button>
           )}
         </div>
+        {overlayUrl && scoreboardVisible && (
+          <div className="space-y-3 rounded-xl bg-surface-2 px-3 py-3">
+            <Slider
+              label="Size"
+              value={Math.round(scoreboardBox.scale * 100)}
+              min={Math.round(SB_SCALE_MIN * 100)}
+              max={100}
+              onChange={(v) =>
+                onScoreboardBox(
+                  scaleScoreboard(
+                    scoreboardBox,
+                    v / 100,
+                    // grow and shrink around the middle of the strip when the app knows where it is
+                    stripBounds ? { x: stripBounds.x + stripBounds.w / 2, y: stripBounds.y + stripBounds.h / 2 } : undefined,
+                  ),
+                )
+              }
+              format={(v) => `${v}%`}
+            />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className="btn btn-ghost h-9 flex-1 text-xs"
+                disabled={oldApp}
+                onClick={() => onMove(SCOREBOARD_ID)}
+              >
+                <Move size={15} /> Move on the picture
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost h-9 px-3 text-xs"
+                disabled={!sbMoved}
+                onClick={() => onScoreboardBox(DEFAULT_SB_BOX)}
+              >
+                <RotateCcw size={14} /> Reset
+              </button>
+            </div>
+          </div>
+        )}
       </Section>
 
       <Section title={`Layers (${items.length}/${MAX_ITEMS})`}>
@@ -185,6 +243,27 @@ export function LayersPanel({
                   >
                     <Move size={17} />
                   </button>
+                  {confirmDelete === item.id ? (
+                    <button
+                      type="button"
+                      className="btn btn-danger h-8 px-2.5 text-xs"
+                      onClick={() => remove(item.id)}
+                      onBlur={() => setConfirmDelete(null)}
+                      autoFocus
+                    >
+                      Delete?
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-label={`Delete ${item.name}`}
+                      title="Delete"
+                      onClick={() => setConfirmDelete(item.id)}
+                      className="grid size-9 place-items-center rounded-lg text-danger"
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  )}
                   <ChevronDown size={16} className={`text-muted transition ${open ? 'rotate-180' : ''}`} />
                 </div>
 
@@ -192,10 +271,7 @@ export function LayersPanel({
                   <ItemEditor
                     item={item}
                     onChange={update}
-                    onDelete={() => {
-                      onItems(items.filter((i) => i.id !== item.id))
-                      setSelected(null)
-                    }}
+                    onDelete={() => remove(item.id)}
                     onUp={index < items.length - 1 ? () => shift(item.id, 1) : undefined}
                     onDown={index > 0 ? () => shift(item.id, -1) : undefined}
                   />

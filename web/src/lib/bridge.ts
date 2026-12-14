@@ -24,6 +24,11 @@ export interface NativeState {
   liveSince: number;
   hasSavedKey: boolean;
   overlayStatus: OverlayStatus;
+  /**
+   * Where the scoreboard's visible strip is inside its page (fractions 0-1 of the page), measured
+   * by the app from the picture it draws; null while unknown or before app 0.3.3.
+   */
+  scoreboardBounds?: StripBounds | null;
   /** Last error or info text from the shell, '' when none. */
   message: string;
   /** Shell version, e.g. "0.1.0". */
@@ -76,6 +81,13 @@ export interface CameraControlsState {
   /** -100..100, 0 = automatic. */
   exposure: number;
   stabilization: boolean;
+}
+
+export interface StripBounds {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
 
 export interface NexoraNative {

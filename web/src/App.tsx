@@ -37,6 +37,9 @@ import {
   composeScene,
   loadItems,
   loadScenes,
+  loadScoreboardBox,
+  saveScoreboardBox,
+  type ScoreboardBox,
   saveItems,
   saveScenes,
   sceneMatches,
@@ -79,6 +82,8 @@ export default function App() {
   const [picture, setPicture] = useState<Picture>(loadPicture);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [panel, setPanel] = useState<PanelName | null>(null);
+  const [sbBox, setSbBox] = useState<ScoreboardBox>(loadScoreboardBox);
+  // The layout editor is open while this is not null; "" means nothing picked yet.
   const [editing, setEditing] = useState<string | null>(null);
   const [confirmStop, setConfirmStop] = useState(false);
   const [needApp, setNeedApp] = useState(false);
@@ -95,8 +100,8 @@ export default function App() {
   const now = useNow(live || recording);
 
   const scene = useMemo(
-    () => composeScene(settings.overlayUrl, settings.overlayVisible, items),
-    [settings.overlayUrl, settings.overlayVisible, items],
+    () => composeScene(settings.overlayUrl, settings.overlayVisible, items, sbBox),
+    [settings.overlayUrl, settings.overlayVisible, items, sbBox],
   );
 
   // Tell the phone what to draw over the video, at start and whenever it changes.
@@ -165,6 +170,10 @@ export default function App() {
     setItems(next);
     saveItems(next);
   }, []);
+  const updateSbBox = (b: ScoreboardBox) => {
+    setSbBox(b);
+    saveScoreboardBox(b);
+  };
   const updateScenes = (next: SavedScene[]) => {
     setScenes(next);
     saveScenes(next);
@@ -233,6 +242,7 @@ export default function App() {
 
   const applyScene = (s: SavedScene) => {
     updateItems(s.items);
+    if (s.scoreboardBox) updateSbBox(s.scoreboardBox);
     if (s.scoreboardVisible !== settings.overlayVisible)
       updateSettings({ ...settings, overlayVisible: s.scoreboardVisible });
   };
@@ -248,7 +258,7 @@ export default function App() {
   };
 
   const activeScene = scenes.find((s) =>
-    sceneMatches(s, settings.overlayVisible, items),
+    sceneMatches(s, settings.overlayVisible, items, sbBox),
   );
   const showPreview = !native || isMock();
 
@@ -459,6 +469,9 @@ export default function App() {
         }
         items={items}
         onItems={updateItems}
+        scoreboardBox={sbBox}
+        stripBounds={state.scoreboardBounds ?? null}
+        onScoreboardBox={updateSbBox}
         onMove={(id) => {
           setPanel(null);
           setEditing(id);
@@ -474,19 +487,27 @@ export default function App() {
         onClose={() => setPanel(null)}
         scenes={scenes}
         scoreboardVisible={settings.overlayVisible}
+        scoreboardBox={sbBox}
         items={items}
         onApply={applyScene}
         onScenes={updateScenes}
       />
 
-      {editing && (
+      {editing !== null && (
         <LayoutEditor
           items={items}
+          scoreboard={scene.scoreboard.visible ? sbBox : null}
+          stripBounds={state.scoreboardBounds ?? null}
+          onScoreboard={updateSbBox}
           selectedId={editing}
           onSelect={setEditing}
           onChange={(item) =>
             updateItems(items.map((i) => (i.id === item.id ? item : i)))
           }
+          onDelete={(id) => {
+            updateItems(items.filter((i) => i.id !== id));
+            setEditing("");
+          }}
           onDone={() => {
             setEditing(null);
             setPanel("layers");

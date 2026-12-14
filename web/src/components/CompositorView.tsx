@@ -30,7 +30,8 @@ export function CompositorView() {
   return (
     <div
       style={{
-        position: 'fixed',
+        // absolute, not fixed: the phone draws fixed boxes in the wrong place (see OverlayRenderer.kt)
+        position: 'absolute',
         left: 0,
         top: 0,
         width: CANVAS_W,

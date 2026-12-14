@@ -48,16 +48,32 @@ export interface TextItem extends ItemBase {
 
 export type OverlayItem = ImageItem | TextItem
 
+/**
+ * Where the scoreboard page sits. The page is always laid out at a full 1920×1080 (as its designer
+ * made it) and then shrunk by `scale`, with its top-left corner at x/y (percent of the canvas).
+ * It may stick out past an edge, so a strip at the bottom of the page can be moved up to the top.
+ */
+export interface ScoreboardBox {
+  x: number
+  y: number
+  scale: number
+}
+
+export const SB_SCALE_MIN = 0.3
+export const DEFAULT_SB_BOX: ScoreboardBox = { x: 0, y: 0, scale: 1 }
+
 export interface SavedScene {
   id: string
   name: string
   scoreboardVisible: boolean
+  /** Missing in scenes saved before the scoreboard could be moved: those keep it where it is. */
+  scoreboardBox?: ScoreboardBox
   items: OverlayItem[]
 }
 
 /** What the phone (and the browser preview) draws. */
 export interface ComposedScene {
-  scoreboard: { url: string; visible: boolean }
+  scoreboard: { url: string; visible: boolean } & ScoreboardBox
   items: OverlayItem[]
 }
 
@@ -77,6 +93,8 @@ export const IMAGE_W_MIN = 3
 export const IMAGE_W_MAX = 100
 
 const MARGIN = 2.5
+/** At least this much of the scoreboard page (percent of its own size) stays on the canvas. */
+const SB_KEEP = 0.12
 
 export function newId(): string {
   return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4)
@@ -134,6 +152,30 @@ export function fitInside<T extends OverlayItem>(item: T): T {
     return { ...item, w, x: clamp(item.x, 0, Math.max(0, 100 - w)), y: clamp(item.y, 0, Math.max(0, 100 - h)) }
   }
   return { ...item, x: clamp(item.x, 0, 96), y: clamp(item.y, 0, 96) }
+}
+
+/** Cleans a scoreboard position and keeps enough of it on the canvas to grab it again. */
+export function fitScoreboard(raw: unknown): ScoreboardBox {
+  const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  const scale = clamp(num(o.scale, 1), SB_SCALE_MIN, 1)
+  const lo = -100 * scale * (1 - SB_KEEP)
+  const hi = 100 - 100 * scale * SB_KEEP
+  return { x: clamp(num(o.x, 0), lo, hi), y: clamp(num(o.y, 0), lo, hi), scale }
+}
+
+/**
+ * Resizes the scoreboard around a point of its page (fractions 0-1; default its centre, or the
+ * middle of the strip when known), so the strip doesn't jump away while it is made smaller.
+ */
+export function scaleScoreboard(
+  box: ScoreboardBox,
+  scale: number,
+  anchor: { x: number; y: number } = { x: 0.5, y: 0.5 },
+): ScoreboardBox {
+  const s = clamp(scale, SB_SCALE_MIN, 1)
+  const ax = box.x + 100 * box.scale * anchor.x
+  const ay = box.y + 100 * box.scale * anchor.y
+  return fitScoreboard({ scale: s, x: ax - 100 * s * anchor.x, y: ay - 100 * s * anchor.y })
 }
 
 export type Spot = 'tl' | 'tc' | 'tr' | 'cl' | 'c' | 'cr' | 'bl' | 'bc' | 'br'
@@ -208,16 +250,35 @@ export function sanitizeScene(raw: unknown): ComposedScene {
   const sb = (o.scoreboard && typeof o.scoreboard === 'object' ? o.scoreboard : {}) as Record<string, unknown>
   const url = str(sb.url, '').trim()
   const okUrl = /^https?:\/\//i.test(url) ? url : ''
-  return { scoreboard: { url: okUrl, visible: !!okUrl && sb.visible === true }, items: sanitizeItems(o.items) }
+  return {
+    scoreboard: { url: okUrl, visible: !!okUrl && sb.visible === true, ...fitScoreboard(sb) },
+    items: sanitizeItems(o.items),
+  }
 }
 
-export function composeScene(overlayUrl: string, scoreboardVisible: boolean, items: OverlayItem[]): ComposedScene {
+export function composeScene(
+  overlayUrl: string,
+  scoreboardVisible: boolean,
+  items: OverlayItem[],
+  box: ScoreboardBox = DEFAULT_SB_BOX,
+): ComposedScene {
   const url = overlayUrl.trim()
-  return { scoreboard: { url, visible: !!url && scoreboardVisible }, items }
+  return { scoreboard: { url, visible: !!url && scoreboardVisible, ...fitScoreboard(box) }, items }
 }
 
-export function sceneMatches(s: SavedScene, scoreboardVisible: boolean, items: OverlayItem[]): boolean {
-  return s.scoreboardVisible === scoreboardVisible && JSON.stringify(s.items) === JSON.stringify(items)
+const sameBox = (a: ScoreboardBox, b: ScoreboardBox) => a.x === b.x && a.y === b.y && a.scale === b.scale
+
+export function sceneMatches(
+  s: SavedScene,
+  scoreboardVisible: boolean,
+  items: OverlayItem[],
+  box: ScoreboardBox = DEFAULT_SB_BOX,
+): boolean {
+  return (
+    s.scoreboardVisible === scoreboardVisible &&
+    (!s.scoreboardBox || sameBox(s.scoreboardBox, box)) &&
+    JSON.stringify(s.items) === JSON.stringify(items)
+  )
 }
 
 /** Image ids still in use by the current layers or any saved scene. */
@@ -233,6 +294,19 @@ export function usedImageIds(items: OverlayItem[], scenes: SavedScene[]): Set<st
 
 const ITEMS_KEY = 'nxl-items'
 const SCENES_KEY = 'nxl-scenes'
+const SB_BOX_KEY = 'nxl-scoreboard-box'
+
+export function loadScoreboardBox(): ScoreboardBox {
+  try {
+    return fitScoreboard(JSON.parse(localStorage.getItem(SB_BOX_KEY) ?? 'null'))
+  } catch {
+    return DEFAULT_SB_BOX
+  }
+}
+
+export function saveScoreboardBox(box: ScoreboardBox): void {
+  localStorage.setItem(SB_BOX_KEY, JSON.stringify(box))
+}
 
 export function loadItems(): OverlayItem[] {
   try {
@@ -257,6 +331,7 @@ export function loadScenes(): SavedScene[] {
         id: str(s.id, '') || newId(),
         name: str(s.name, 'Scene').slice(0, 30) || 'Scene',
         scoreboardVisible: s.scoreboardVisible !== false,
+        ...(s.scoreboardBox ? { scoreboardBox: fitScoreboard(s.scoreboardBox) } : {}),
         items: sanitizeItems(s.items),
       }))
   } catch {

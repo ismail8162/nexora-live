@@ -125,6 +125,8 @@ export function installMockIfRequested(): void {
         s.scoreboard.visible,
       );
       set({
+        // a strip along the bottom-left, like a typical scoreboard design
+        scoreboardBounds: s.scoreboard.visible ? { x: 0.05, y: 0.85, w: 0.33, h: 0.1 } : null,
         overlayStatus:
           s.scoreboard.visible ||
           s.items.some((i: { visible: boolean }) => i.visible)

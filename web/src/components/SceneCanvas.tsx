@@ -14,6 +14,19 @@ export function SceneCanvas({ scene }: { scene: ComposedScene }) {
   return (
     <div style={{ position: 'relative', overflow: 'hidden', width: CANVAS_W, height: CANVAS_H }}>
       {scene.scoreboard.visible && scene.scoreboard.url && (
+        // The page always lays out at a full 1920×1080 and is then shrunk and placed as a whole,
+        // so the scoreboard keeps its own design at any size.
+        <div
+          style={{
+            position: 'absolute',
+            left: `${scene.scoreboard.x}%`,
+            top: `${scene.scoreboard.y}%`,
+            width: CANVAS_W,
+            height: CANVAS_H,
+            transform: `scale(${scene.scoreboard.scale})`,
+            transformOrigin: '0 0',
+          }}
+        >
         <iframe
           title="Scoreboard"
           src={scene.scoreboard.url}
@@ -33,6 +46,7 @@ export function SceneCanvas({ scene }: { scene: ComposedScene }) {
             colorScheme: 'light dark',
           }}
         />
+        </div>
       )}
       {visible.map((item) =>
         item.kind === 'image' ? (

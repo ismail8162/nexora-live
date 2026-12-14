@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   composeScene,
+  DEFAULT_SB_BOX,
+  fitScoreboard,
+  scaleScoreboard,
   fitInside,
   imageHeightPct,
   MAX_ITEMS,
@@ -67,6 +70,7 @@ describe('scene items', () => {
     expect(sanitizeScene({ scoreboard: { url: 'javascript:alert(1)', visible: true } }).scoreboard).toEqual({
       url: '',
       visible: false,
+      ...DEFAULT_SB_BOX,
     })
     expect(sanitizeScene({ scoreboard: { url: 'https://x.web.app/o', visible: true } }).scoreboard.visible).toBe(true)
     expect(sanitizeScene('nonsense').items).toEqual([])
@@ -74,7 +78,7 @@ describe('scene items', () => {
 
   it('hides the scoreboard when there is no link', () => {
     expect(composeScene('', true, []).scoreboard.visible).toBe(false)
-    expect(composeScene(' https://a.b/c ', true, []).scoreboard).toEqual({ url: 'https://a.b/c', visible: true })
+    expect(composeScene(' https://a.b/c ', true, []).scoreboard).toEqual({ url: 'https://a.b/c', visible: true, ...DEFAULT_SB_BOX })
   })
 
   it('knows which pictures are still used', () => {
@@ -90,6 +94,28 @@ describe('scene items', () => {
     expect(sceneMatches(s, true, [t])).toBe(true)
     expect(sceneMatches(s, false, [t])).toBe(false)
     expect(sceneMatches(s, true, [{ ...t, visible: false }])).toBe(false)
+  })
+})
+
+describe('scoreboard box', () => {
+  it('starts full size in the corner and keeps old scenes as they were', () => {
+    expect(composeScene('https://x.test/o', true, []).scoreboard).toEqual({ url: 'https://x.test/o', visible: true, x: 0, y: 0, scale: 1 })
+    expect(sanitizeScene({ scoreboard: { url: 'https://x.test/o', visible: true } }).scoreboard.scale).toBe(1)
+  })
+
+  it('limits size and keeps part of the scoreboard on the picture', () => {
+    expect(fitScoreboard({ x: 500, y: -500, scale: 0.01 })).toEqual({ x: 100 - 30 * 0.12, y: -30 * 0.88, scale: 0.3 })
+    expect(fitScoreboard({ x: 'a', y: null, scale: Infinity })).toEqual(DEFAULT_SB_BOX)
+  })
+
+  it('resizes around the middle', () => {
+    expect(scaleScoreboard(DEFAULT_SB_BOX, 0.5)).toEqual({ x: 25, y: 25, scale: 0.5 })
+  })
+
+  it('a saved scene with another scoreboard place is not the one on screen', () => {
+    const s = { id: 's', name: 'Match', scoreboardVisible: true, scoreboardBox: { x: 10, y: 0, scale: 1 }, items: [] }
+    expect(sceneMatches(s, true, [], DEFAULT_SB_BOX)).toBe(false)
+    expect(sceneMatches(s, true, [], { x: 10, y: 0, scale: 1 })).toBe(true)
   })
 })
 

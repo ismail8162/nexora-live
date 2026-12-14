@@ -481,6 +481,12 @@ class MainActivity : Activity(), WebBridge.Host {
     .put("liveSince", controller.liveSince)
     .put("hasSavedKey", keys.has())
     .put("overlayStatus", overlayStatus)
+    .put(
+      "scoreboardBounds",
+      (if (::overlay.isInitialized) overlay.scoreBounds else null)?.let { b ->
+        JSONObject().put("x", b[0].toDouble()).put("y", b[1].toDouble()).put("w", b[2].toDouble()).put("h", b[3].toDouble())
+      } ?: JSONObject.NULL,
+    )
     .put("message", controller.message)
     .put("appVersion", BuildConfig.VERSION_NAME)
     .put(

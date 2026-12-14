@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Check, Clapperboard, Plus, RefreshCw, Trash2 } from 'lucide-react'
-import { MAX_SCENES, newId, sceneMatches, type OverlayItem, type SavedScene } from '../lib/scene'
+import { MAX_SCENES, newId, sceneMatches, type OverlayItem, type SavedScene, type ScoreboardBox } from '../lib/scene'
 import { Panel, Section } from './Panel'
 
 function summary(s: SavedScene): string {
@@ -19,6 +19,7 @@ export function ScenesPanel({
   onClose,
   scenes,
   scoreboardVisible,
+  scoreboardBox,
   items,
   onApply,
   onScenes,
@@ -27,6 +28,7 @@ export function ScenesPanel({
   onClose: () => void
   scenes: SavedScene[]
   scoreboardVisible: boolean
+  scoreboardBox: ScoreboardBox
   items: OverlayItem[]
   onApply: (s: SavedScene) => void
   onScenes: (s: SavedScene[]) => void
@@ -37,7 +39,7 @@ export function ScenesPanel({
 
   const saveNew = () => {
     const n = name.trim() || `Scene ${scenes.length + 1}`
-    onScenes([...scenes, { id: newId(), name: n.slice(0, 30), scoreboardVisible, items }])
+    onScenes([...scenes, { id: newId(), name: n.slice(0, 30), scoreboardVisible, scoreboardBox, items }])
     setName('')
   }
 
@@ -71,7 +73,7 @@ export function ScenesPanel({
         ) : (
           <ul className="space-y-1.5">
             {scenes.map((s) => {
-              const on = sceneMatches(s, scoreboardVisible, items)
+              const on = sceneMatches(s, scoreboardVisible, items, scoreboardBox)
               return (
                 <li
                   key={s.id}
@@ -90,7 +92,7 @@ export function ScenesPanel({
                       aria-label={`Update ${s.name} with what is on screen now`}
                       className="grid size-10 place-items-center text-muted"
                       onClick={() =>
-                        onScenes(scenes.map((x) => (x.id === s.id ? { ...x, scoreboardVisible, items } : x)))
+                        onScenes(scenes.map((x) => (x.id === s.id ? { ...x, scoreboardVisible, scoreboardBox, items } : x)))
                       }
                     >
                       <RefreshCw size={16} />
