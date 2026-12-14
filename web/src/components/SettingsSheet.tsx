@@ -15,7 +15,7 @@ import {
   validateStreamKey,
   type Settings,
 } from '../lib/settings'
-import { Switch } from './ui'
+import { Segmented, Switch } from './ui'
 
 export function SettingsSheet({
   open,
@@ -24,6 +24,7 @@ export function SettingsSheet({
   onSave,
   native,
   state,
+  busy = false,
 }: {
   open: boolean
   onClose: () => void
@@ -31,6 +32,8 @@ export function SettingsSheet({
   onSave: (s: Settings) => void
   native: NexoraNative | null
   state: NativeState
+  /** Recording: video quality cannot change. */
+  busy?: boolean
 }) {
   // Mounting the form only while open resets the draft each time the sheet opens.
   return (
@@ -48,7 +51,7 @@ export function SettingsSheet({
         }`}
       >
         {open && (
-          <SettingsForm settings={settings} onSave={onSave} onClose={onClose} native={native} state={state} />
+          <SettingsForm settings={settings} onSave={onSave} onClose={onClose} native={native} state={state} busy={busy} />
         )}
       </aside>
     </div>
@@ -61,12 +64,14 @@ function SettingsForm({
   onClose,
   native,
   state,
+  busy,
 }: {
   settings: Settings
   onSave: (s: Settings) => void
   onClose: () => void
   native: NexoraNative | null
   state: NativeState
+  busy: boolean
 }) {
   const [serverUrl, setServerUrl] = useState(settings.serverUrl)
   const [overlayUrl, setOverlayUrl] = useState(settings.overlayUrl)
@@ -199,7 +204,7 @@ function SettingsForm({
         <QualitySection
           value={quality}
           onChange={setQuality}
-          locked={streaming}
+          locked={streaming || busy}
           needsUpdate={!!native && !supportsVideoConfig(native)}
         />
 
@@ -313,44 +318,7 @@ function QualitySection({
           stream keeps running. At most about {gbPerHour(value).toFixed(1)} GB of data per hour.
         </p>
       )}
-      {locked && <p className="text-xs text-warning">Stop the stream to change video quality.</p>}
+      {locked && <p className="text-xs text-warning">Stop the live stream and recording to change video quality.</p>}
     </section>
-  )
-}
-
-function Segmented({
-  label,
-  value,
-  options,
-  onChange,
-  disabled,
-}: {
-  label: string
-  value: string
-  options: { value: string; label: string }[]
-  onChange: (v: string) => void
-  disabled?: boolean
-}) {
-  return (
-    <div role="radiogroup" aria-label={label} className="flex gap-1 rounded-xl bg-surface-2 p-1">
-      {options.map((o) => {
-        const on = o.value === value
-        return (
-          <button
-            key={o.value}
-            type="button"
-            role="radio"
-            aria-checked={on}
-            disabled={disabled}
-            onClick={() => onChange(o.value)}
-            className={`h-9 flex-1 rounded-lg text-[13px] font-semibold transition disabled:opacity-45 ${
-              on ? 'bg-accent text-on-accent' : 'text-fg-2'
-            }`}
-          >
-            {o.label}
-          </button>
-        )
-      })}
-    </div>
   )
 }

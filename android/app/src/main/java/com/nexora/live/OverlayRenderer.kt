@@ -14,33 +14,35 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import com.pedro.encoder.input.gl.render.filters.`object`.ImageFilterRender
-import com.pedro.library.view.GlStreamInterface
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
- * Renders the scoreboard overlay page in its own WebView (NO JavaScript bridge here) and mixes it
- * into the video, so it shows both on the phone preview and in the Facebook stream.
+ * Draws every overlay (scoreboard, logos, images, text) and mixes it into the video, so it shows on
+ * the phone preview and in the Facebook stream.
  *
- * The page is laid out at 1920x1080 CSS px (same as OBS browser sources) and drawn into a
- * 1440x810 bitmap a few times a second; the bitmap is uploaded to the GL pipeline only when it changed.
+ * A separate WebView (NO JavaScript bridge) loads our own compositor page, which lays out the
+ * current scene on a 1920x1080 canvas; the scoreboard runs inside it as a sandboxed iframe. Scene
+ * changes are pushed one way with evaluateJavascript. The page is drawn into a 1440x810 bitmap a
+ * few times a second and uploaded to the GL pipeline only when it changed.
  *
- * The WebView sits behind the camera SurfaceView, so it is "visible" to Android (keeps rendering)
- * but hidden from the user, who sees the mixed picture instead.
+ * The WebView sits behind the camera SurfaceView, so it keeps rendering but the user only sees
+ * the mixed picture.
  */
 @SuppressLint("SetJavaScriptEnabled")
 class OverlayRenderer(
   context: Context,
-  private val gl: GlStreamInterface,
   private val onStatus: (String) -> Unit,
 ) {
   val webView = WebView(context)
-  private val filter = ImageFilterRender()
+  private var filter = ImageFilterRender()
   private val buffers = Array(2) { Bitmap.createBitmap(PX_W, PX_H, Bitmap.Config.ARGB_8888) }
   private val empty = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
   private var next = 0
   private var shown: Bitmap? = null
-  private var url = ""
+  private var sceneJson = EMPTY_SCENE
   private var visible = false
-  private var filterAdded = false
+  private var pageReady = false
   private val main = Handler(Looper.getMainLooper())
   private val tick = object : Runnable {
     override fun run() {
@@ -48,6 +50,7 @@ class OverlayRenderer(
       main.postDelayed(this, CAPTURE_INTERVAL_MS)
     }
   }
+  private val reload = Runnable { webView.loadUrl(COMPOSITOR_URL) }
 
   init {
     webView.setBackgroundColor(Color.TRANSPARENT)
@@ -58,7 +61,7 @@ class OverlayRenderer(
     webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     with(webView.settings) {
       javaScriptEnabled = true
-      domStorageEnabled = true
+      domStorageEnabled = true // the compositor reads overlay images saved by the app (IndexedDB)
       setSupportZoom(false)
       builtInZoomControls = false
       mediaPlaybackRequiresUserGesture = true
@@ -68,45 +71,46 @@ class OverlayRenderer(
     // 1440 px wide at 75% = 1920 CSS px, the size overlay pages are designed for.
     webView.setInitialScale(SCALE_PERCENT)
     webView.webViewClient = object : WebViewClient() {
-      override fun onPageFinished(view: WebView, loadedUrl: String) {
-        if (url.isNotBlank()) onStatus("ok")
+      override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+        request.isForMainFrame && !request.url.toString().startsWith(BuildConfig.WEB_URL)
+
+      override fun onPageFinished(view: WebView, url: String) {
+        if (!url.startsWith(BuildConfig.WEB_URL)) return
+        pageReady = true
+        pushScene()
+        reportStatus()
       }
 
       override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-        if (request.isForMainFrame) onStatus("error")
+        if (!request.isForMainFrame) return
+        pageReady = false
+        onStatus("error")
+        main.removeCallbacks(reload)
+        main.postDelayed(reload, RELOAD_DELAY_MS)
       }
     }
+    webView.loadUrl(COMPOSITOR_URL)
   }
 
   fun layoutParams() = FrameLayout.LayoutParams(PX_W, PX_H)
 
-  /** Call after the GL pipeline (preview) has started; safe to call again after restarts. */
-  fun attachToStream() {
-    if (!filterAdded) {
-      gl.addFilter(filter)
-      filterAdded = true
+  /** A fresh GL filter for the chain (the chain is rebuilt when picture filters change). */
+  fun newFilter(): ImageFilterRender {
+    filter = ImageFilterRender().apply {
+      setScale(100f, 100f)
+      setPosition(0f, 0f)
+      setImage(empty)
     }
-    filter.setScale(100f, 100f)
-    filter.setPosition(0f, 0f)
-    shown = null // force a fresh upload
-    if (!visible) filter.setImage(empty)
+    shown = null // force a fresh upload on the next capture
+    return filter
   }
 
-  fun set(newUrl: String, show: Boolean) {
-    val clean = newUrl.trim()
-    if (clean != url) {
-      url = clean
-      shown = null
-      if (clean.isEmpty()) {
-        webView.loadUrl("about:blank")
-        onStatus("none")
-      } else {
-        onStatus("loading")
-        webView.loadUrl(clean)
-      }
-    }
+  /** Scene JSON from the web app: {scoreboard:{url,visible}, items:[...]} (see web/src/lib/scene.ts). */
+  fun setScene(json: String) {
+    sceneJson = json
     val wasVisible = visible
-    visible = show && url.isNotEmpty()
+    visible = hasVisibleContent(json)
+    pushScene()
     if (visible && !wasVisible) {
       shown = null
       main.removeCallbacks(tick)
@@ -116,7 +120,39 @@ class OverlayRenderer(
       filter.setImage(empty)
       shown = null
     }
+    reportStatus()
   }
+
+  /** For web apps that only know the scoreboard link (before scenes existed). */
+  fun setScoreboardOnly(url: String, show: Boolean) {
+    setScene(
+      JSONObject()
+        .put("scoreboard", JSONObject().put("url", url).put("visible", show))
+        .put("items", JSONArray())
+        .toString(),
+    )
+  }
+
+  private fun pushScene() {
+    if (!pageReady) return
+    webView.evaluateJavascript("window.nxlSetScene && window.nxlSetScene(${JSONObject.quote(sceneJson)})", null)
+  }
+
+  private fun reportStatus() = onStatus(
+    when {
+      !visible -> "none"
+      pageReady -> "ok"
+      else -> "loading"
+    },
+  )
+
+  private fun hasVisibleContent(json: String): Boolean = runCatching {
+    val o = JSONObject(json)
+    val sb = o.optJSONObject("scoreboard")
+    val scoreboard = sb != null && sb.optBoolean("visible") && sb.optString("url").startsWith("http")
+    val items = o.optJSONArray("items") ?: JSONArray()
+    scoreboard || (0 until items.length()).any { items.optJSONObject(it)?.optBoolean("visible") == true }
+  }.getOrDefault(false)
 
   private fun capture() {
     if (!visible || webView.width == 0) return
@@ -141,6 +177,7 @@ class OverlayRenderer(
 
   fun release() {
     main.removeCallbacks(tick)
+    main.removeCallbacks(reload)
     webView.destroy()
   }
 
@@ -149,5 +186,8 @@ class OverlayRenderer(
     const val PX_H = 810
     const val SCALE_PERCENT = 75
     const val CAPTURE_INTERVAL_MS = 250L
+    const val RELOAD_DELAY_MS = 10_000L
+    const val EMPTY_SCENE = """{"scoreboard":{"url":"","visible":false},"items":[]}"""
+    val COMPOSITOR_URL = BuildConfig.WEB_URL + "compositor.html"
   }
 }

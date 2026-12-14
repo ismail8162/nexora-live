@@ -45,6 +45,7 @@ class StreamController(
   var prepared = false; private set
   private var audioPrepared = false
   private var userStopped = false
+  private var reconnectAttempts = 0
   /** Held only while streaming, to scrub it out of error text. */
   private var activeKey: String? = null
 
@@ -64,7 +65,7 @@ class StreamController(
    * Returns the quality actually used, or null when even the fallback failed.
    */
   fun prepare(wanted: VideoQuality): VideoQuality? {
-    if (stream.isStreaming) return quality
+    if (stream.isStreaming || stream.isRecording) return quality
     stopPreview()
     val used = listOf(wanted, VideoQuality.SAFE).distinct().firstOrNull { tryPrepareVideo(it) }
     if (used != null && !audioPrepared) {
@@ -102,6 +103,7 @@ class StreamController(
   fun start(serverUrl: String, key: String) {
     if (!prepared || stream.isStreaming) return
     userStopped = false
+    reconnectAttempts = 0
     activeKey = key
     status = "connecting"
     message = ""
@@ -139,6 +141,7 @@ class StreamController(
 
   fun release() {
     userStopped = true
+    if (stream.isRecording) runCatching { stream.stopRecord() }
     if (stream.isStreaming) stream.stopStream()
     stopPreview()
     stream.release()
@@ -161,6 +164,7 @@ class StreamController(
   }
 
   override fun onConnectionSuccess() = main.postSafe {
+    reconnectAttempts = 0
     status = "live"
     if (liveSince == 0L) liveSince = System.currentTimeMillis()
     message = ""
@@ -169,7 +173,10 @@ class StreamController(
 
   override fun onConnectionFailed(reason: String) = main.postSafe {
     if (userStopped) return@postSafe
-    if (stream.getStreamClient().reTry(RETRY_DELAY_MS, reason, null)) {
+    // Back off 2 s, 4 s, ... up to 10 s between tries: about 10 minutes before giving up.
+    reconnectAttempts++
+    val delay = minOf(RETRY_STEP_MS * reconnectAttempts, RETRY_MAX_DELAY_MS)
+    if (stream.getStreamClient().reTry(delay, reason, null)) {
       status = "reconnecting"
       onChange()
     } else {
@@ -215,7 +222,8 @@ class StreamController(
     const val KEYFRAME_SECONDS = 2
     const val AUDIO_SAMPLE_RATE = 44_100
     const val AUDIO_BITRATE = 128_000
-    const val RETRIES = 10
-    const val RETRY_DELAY_MS = 5_000L
+    const val RETRIES = 60
+    const val RETRY_STEP_MS = 2_000L
+    const val RETRY_MAX_DELAY_MS = 10_000L
   }
 }

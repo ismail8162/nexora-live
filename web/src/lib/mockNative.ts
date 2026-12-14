@@ -1,4 +1,4 @@
-import { DEFAULT_STATE, type NativeState, type NexoraNative } from './bridge'
+import { DEFAULT_STATE, type CameraControlsState, type NativeState, type NexoraNative } from './bridge'
 
 /**
  * Fake Android shell for testing the UI on a computer.
@@ -14,14 +14,28 @@ export function installMockIfRequested(): void {
     ...DEFAULT_STATE,
     appVersion: '0.0.1',
     video: { mode: 'auto', height: 720, fps: 30, targetKbps: 3000 },
+    recording: false,
+    recordingSince: 0,
+    cameraControls: {
+      zoom: 1,
+      zoomMin: 1,
+      zoomMax: 8,
+      torch: false,
+      torchAvailable: true,
+      autoFocus: true,
+      exposure: 0,
+      stabilization: false,
+    },
   }
   let timer = 0
 
   const emit = () => window.nexoraEvent?.(JSON.stringify({ type: 'state', state }))
+  const toast = (text: string) => window.nexoraEvent?.(JSON.stringify({ type: 'toast', text }))
   const set = (patch: Partial<NativeState>) => {
     state = { ...state, ...patch }
     emit()
   }
+  const cam = (patch: Partial<CameraControlsState>) => set({ cameraControls: { ...state.cameraControls!, ...patch } })
 
   const mock: NexoraNative = {
     getState: () => JSON.stringify(state),
@@ -37,7 +51,11 @@ export function installMockIfRequested(): void {
       window.clearInterval(timer)
       set({ status: 'idle', liveSince: 0, bitrateKbps: 0 })
     },
-    switchCamera: () => set({ camera: state.camera === 'back' ? 'front' : 'back' }),
+    switchCamera() {
+      const front = state.camera === 'back'
+      set({ camera: front ? 'front' : 'back' })
+      cam({ zoom: 1, zoomMax: front ? 4 : 8, torch: false, torchAvailable: !front })
+    },
     setMuted: (muted) => set({ muted }),
     setOverlay(url, visible) {
       console.info('[mock] setOverlay', url, visible)
@@ -46,7 +64,7 @@ export function installMockIfRequested(): void {
     saveStreamKey(key) {
       console.info('[mock] saveStreamKey (length only)', key.length)
       set({ hasSavedKey: true })
-      window.nexoraEvent?.(JSON.stringify({ type: 'toast', text: 'Stream key saved on this phone.' }))
+      toast('Stream key saved on this phone.')
     },
     clearStreamKey: () => set({ hasSavedKey: false }),
     setVideoConfig(mode, height, fps) {
@@ -57,7 +75,33 @@ export function installMockIfRequested(): void {
     },
     installUpdate(url) {
       console.info('[mock] installUpdate', url)
-      window.nexoraEvent?.(JSON.stringify({ type: 'toast', text: 'Downloading update…' }))
+      toast('Downloading update…')
+    },
+    setScene(json) {
+      const s = JSON.parse(json)
+      console.info('[mock] setScene', s.items.length, 'items, scoreboard', s.scoreboard.visible)
+      set({ overlayStatus: s.scoreboard.visible || s.items.some((i: { visible: boolean }) => i.visible) ? 'ok' : 'none' })
+    },
+    setPicture: (json) => console.info('[mock] setPicture', json),
+    setZoom: (level) => cam({ zoom: Math.min(state.cameraControls!.zoomMax, Math.max(1, level)) }),
+    setTorch(on) {
+      if (on && !state.cameraControls!.torchAvailable) return toast('This camera has no light.')
+      cam({ torch: on })
+    },
+    setAutoFocus: (on) => cam({ autoFocus: on }),
+    focusAt(x, y) {
+      console.info('[mock] focusAt', x.toFixed(2), y.toFixed(2))
+      cam({ autoFocus: true })
+    },
+    setExposure: (value) => cam({ exposure: value }),
+    setStabilization: (on) => cam({ stabilization: on }),
+    startRecording() {
+      set({ recording: true, recordingSince: Date.now() })
+      toast('Recording started.')
+    },
+    stopRecording() {
+      set({ recording: false, recordingSince: 0 })
+      toast('Recording saved: Gallery › Movies › NEXORA Live')
     },
   }
 

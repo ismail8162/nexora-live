@@ -40,6 +40,7 @@ export function RailButton({
   active,
   danger,
   disabled,
+  small,
   children,
 }: {
   label: string
@@ -47,6 +48,7 @@ export function RailButton({
   active?: boolean
   danger?: boolean
   disabled?: boolean
+  small?: boolean
   children: ReactNode
 }) {
   const tone = danger
@@ -61,7 +63,7 @@ export function RailButton({
       title={label}
       onClick={onClick}
       disabled={disabled}
-      className={`grid size-12 place-items-center rounded-full border transition active:scale-95 disabled:opacity-40 ${tone}`}
+      className={`grid ${small ? 'size-11' : 'size-12'} place-items-center rounded-full border transition active:scale-95 disabled:opacity-40 ${tone}`}
     >
       {children}
     </button>
@@ -148,5 +150,42 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
         className={`absolute top-0.5 size-5 rounded-full bg-white shadow transition-all ${checked ? 'left-[22px]' : 'left-0.5'}`}
       />
     </button>
+  )
+}
+
+export function Segmented({
+  label,
+  value,
+  options,
+  onChange,
+  disabled,
+}: {
+  label: string
+  value: string
+  options: { value: string; label: string }[]
+  onChange: (v: string) => void
+  disabled?: boolean
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} className="flex gap-1 rounded-xl bg-surface-2 p-1">
+      {options.map((o) => {
+        const on = o.value === value
+        return (
+          <button
+            key={o.value}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            disabled={disabled}
+            onClick={() => onChange(o.value)}
+            className={`h-9 flex-1 rounded-lg text-[13px] font-semibold transition disabled:opacity-45 ${
+              on ? 'bg-accent text-on-accent' : 'text-fg-2'
+            }`}
+          >
+            {o.label}
+          </button>
+        )
+      })}
+    </div>
   )
 }

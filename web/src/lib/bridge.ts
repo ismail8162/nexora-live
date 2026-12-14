@@ -35,6 +35,24 @@ export interface NativeState {
     /** Target video bitrate in kbps (in auto mode, the current adapted value). */
     targetKbps: number
   }
+  /** Added in app 0.3.0: recording to the phone's Gallery. */
+  recording?: boolean
+  /** Epoch ms when recording started, 0 when not recording. */
+  recordingSince?: number
+  /** Added in app 0.3.0. */
+  cameraControls?: CameraControlsState
+}
+
+export interface CameraControlsState {
+  zoom: number
+  zoomMin: number
+  zoomMax: number
+  torch: boolean
+  torchAvailable: boolean
+  autoFocus: boolean
+  /** -100..100, 0 = automatic. */
+  exposure: number
+  stabilization: boolean
 }
 
 export interface NexoraNative {
@@ -50,6 +68,21 @@ export interface NexoraNative {
   setVideoConfig?(mode: string, height: number, fps: number): void
   /** Added in app 0.2.0. Downloads the APK (GitHub release of this project only) and opens the installer. */
   installUpdate?(apkUrl: string): void
+
+  // ---- Added in app 0.3.0 ----
+  /** The whole overlay: scoreboard link + logos, images and text (JSON of ComposedScene). */
+  setScene?(json: string): void
+  /** Picture adjustments (JSON of Picture). */
+  setPicture?(json: string): void
+  setZoom?(level: number): void
+  setTorch?(on: boolean): void
+  setAutoFocus?(on: boolean): void
+  /** Focus on a point; x and y are 0..1 across the screen. */
+  focusAt?(x: number, y: number): void
+  setExposure?(value: number): void
+  setStabilization?(on: boolean): void
+  startRecording?(): void
+  stopRecording?(): void
 }
 
 /** Where a newer phone app can be downloaded. */
@@ -57,6 +90,11 @@ export const APP_RELEASES_URL = 'https://github.com/ismail8162/nexora-live/relea
 
 export function supportsVideoConfig(native: NexoraNative | null): boolean {
   return !!native && typeof native.setVideoConfig === 'function'
+}
+
+/** True when the phone app has the Phase 2 studio tools (app 0.3.0+). */
+export function supportsStudio(native: NexoraNative | null): boolean {
+  return !!native && typeof native.setScene === 'function' && typeof native.setZoom === 'function'
 }
 
 export type NativeEvent =

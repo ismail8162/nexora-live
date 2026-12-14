@@ -18,6 +18,8 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -43,8 +45,24 @@ class MainActivity : Activity(), WebBridge.Host {
   @Volatile private var overlayStatus = "none"
   private var surfaceReady = false
   private lateinit var updater: AppUpdater
+  private lateinit var controls: CameraControls
+  private lateinit var effects: VideoEffects
+  private lateinit var recorder: Recorder
   /** Last quality the web app asked for (the phone may be using a fallback). */
   private var requestedQuality: VideoQuality? = null
+  private var fileCallback: ValueCallback<Array<Uri>>? = null
+  private var serviceOn = false
+  private val reapplyCamera = object : Runnable {
+    private var tries = 0
+    override fun run() {
+      if (controls.reapply() || ++tries >= 10) {
+        tries = 0
+        pushState()
+      } else {
+        main.postDelayed(this, 300) // camera opens asynchronously
+      }
+    }
+  }
 
   // ---------------------------------------------------------------- lifecycle
 
@@ -59,10 +77,13 @@ class MainActivity : Activity(), WebBridge.Host {
     keys = SecureKeyStore(this)
     updater = AppUpdater(this, ::pushToast)
     controller = StreamController(this, onChange = ::pushState, onToast = ::pushToast)
-    overlay = OverlayRenderer(this, controller.stream.getGlInterface()) { status ->
+    overlay = OverlayRenderer(this) { status ->
       overlayStatus = status
       pushState()
     }
+    effects = VideoEffects(controller.stream.getGlInterface(), overlay)
+    controls = CameraControls(this, controller.stream)
+    recorder = Recorder(this, controller.stream, onChange = ::pushState, onToast = ::pushToast)
 
     val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
     // Order matters: overlay page first (hidden behind the camera surface), then camera, then UI.
@@ -90,14 +111,20 @@ class MainActivity : Activity(), WebBridge.Host {
       }
     })
 
-    if (hasAvPermissions()) onPermissionsReady()
-    else requestPermissions(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO), REQ_PERMS)
+    val wanted = mutableListOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) wanted += Manifest.permission.POST_NOTIFICATIONS
+    if (hasAvPermissions()) onPermissionsReady() else requestPermissions(wanted.toTypedArray(), REQ_PERMS)
 
     ui.loadUrl(BuildConfig.WEB_URL)
   }
 
   override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
     super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    if (requestCode == REQ_STORAGE) {
+      if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) startRecording()
+      else pushToast("Storage permission is needed to save recordings on this phone.", true)
+      return
+    }
     if (requestCode != REQ_PERMS) return
     if (hasAvPermissions()) onPermissionsReady()
     else pushToast("NEXORA Live needs camera and microphone permission. Allow it in phone Settings > Apps.", true)
@@ -112,8 +139,8 @@ class MainActivity : Activity(), WebBridge.Host {
   }
 
   override fun onPause() {
-    // While live, keep the overlay page running so the stream keeps its scoreboard.
-    if (controller.status == "idle" || controller.status == "error") {
+    // While live or recording, keep the overlay page running so the video keeps its scoreboard.
+    if (!busy()) {
       overlay.pause()
       overlay.webView.onPause()
     }
@@ -128,15 +155,27 @@ class MainActivity : Activity(), WebBridge.Host {
 
   @Deprecated("Deprecated in Java")
   override fun onBackPressed() {
-    if (controller.stream.isStreaming) {
-      pushToast("Stop the live stream before leaving.", false)
+    if (busy()) {
+      pushToast("Stop the live stream and recording before leaving.", false)
       return
     }
     @Suppress("DEPRECATION")
     super.onBackPressed()
   }
 
+  @Deprecated("Deprecated in Java")
+  override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    @Suppress("DEPRECATION")
+    super.onActivityResult(requestCode, resultCode, data)
+    if (requestCode != REQ_FILE) return
+    fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data))
+    fileCallback = null
+  }
+
   override fun onDestroy() {
+    main.removeCallbacks(reapplyCamera)
+    recorder.release()
+    if (serviceOn) LiveService.stop(this)
     updater.release()
     controller.release()
     overlay.release()
@@ -163,7 +202,28 @@ class MainActivity : Activity(), WebBridge.Host {
     if (!surfaceReady || !controller.prepared) return
     controller.startPreview(preview)
     controller.setPreviewSize(preview.width, preview.height)
-    overlay.attachToStream()
+    effects.rebuild()
+    scheduleCameraReapply()
+  }
+
+  private fun scheduleCameraReapply() {
+    controls.facingBack = controller.camera == "back"
+    main.removeCallbacks(reapplyCamera)
+    main.postDelayed(reapplyCamera, 500)
+  }
+
+  private fun busy() = controller.stream.isStreaming || recorder.recording
+
+  /** Foreground service while live or recording, so it keeps going with the screen off. */
+  private fun syncService() {
+    val need = busy()
+    if (need && !serviceOn) {
+      runCatching { LiveService.start(this, if (controller.stream.isStreaming) "You are live" else "Recording") }
+      serviceOn = true
+    } else if (!need && serviceOn) {
+      LiveService.stop(this)
+      serviceOn = false
+    }
   }
 
   @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
@@ -180,6 +240,27 @@ class MainActivity : Activity(), WebBridge.Host {
       setSupportMultipleWindows(false)
     }
     addJavascriptInterface(WebBridge(this@MainActivity), JS_NAME)
+    // <input type="file"> (adding a logo or image) needs the app to open the phone's picker.
+    webChromeClient = object : WebChromeClient() {
+      override fun onShowFileChooser(
+        view: WebView,
+        callback: ValueCallback<Array<Uri>>,
+        params: FileChooserParams,
+      ): Boolean {
+        if (!trusted) return false
+        fileCallback?.onReceiveValue(null)
+        fileCallback = callback
+        val pick = Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
+        return try {
+          @Suppress("DEPRECATION")
+          startActivityForResult(Intent.createChooser(pick, "Choose an image"), REQ_FILE)
+          true
+        } catch (_: Exception) {
+          fileCallback = null
+          false
+        }
+      }
+    }
     webViewClient = object : WebViewClient() {
       override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         if (!request.isForMainFrame) return false
@@ -255,6 +336,7 @@ class MainActivity : Activity(), WebBridge.Host {
   // ---------------------------------------------------------------- native -> web
 
   private fun pushState() {
+    main.post { syncService() }
     sendEvent(JSONObject().put("type", "state").put("state", JSONObject(stateJson())))
   }
 
@@ -292,6 +374,16 @@ class MainActivity : Activity(), WebBridge.Host {
         .put("fps", controller.quality.fps)
         .put("targetKbps", controller.targetKbps),
     )
+    .put("recording", recorder.recording)
+    .put("recordingSince", recorder.since)
+    .put("cameraControls", controls.toJson())
+    .put(
+      "picture",
+      effects.picture.let {
+        JSONObject().put("brightness", it.brightness).put("contrast", it.contrast)
+          .put("saturation", it.saturation).put("sharpness", it.sharpness).put("warmth", it.warmth)
+      },
+    )
     .toString()
 
   override fun onUi(block: () -> Unit) {
@@ -319,7 +411,10 @@ class MainActivity : Activity(), WebBridge.Host {
 
   override fun stopStream() = controller.stop()
 
-  override fun switchCamera() = controller.switchCamera()
+  override fun switchCamera() {
+    controller.switchCamera()
+    scheduleCameraReapply()
+  }
 
   override fun setMuted(muted: Boolean) = controller.setMuted(muted)
 
@@ -327,8 +422,69 @@ class MainActivity : Activity(), WebBridge.Host {
     val clean = url.trim()
     // Only web pages; never file:, content:, javascript: or intent: links.
     if (clean.isNotEmpty() && !clean.startsWith("https://", true) && !clean.startsWith("http://", true)) return
-    overlay.set(clean, visible)
+    overlay.setScoreboardOnly(clean, visible)
   }
+
+  override fun setScene(json: String) {
+    if (json.length > MAX_SCENE_CHARS) return
+    val o = runCatching { JSONObject(json) }.getOrNull() ?: return
+    // Scoreboard link: only web pages; never file:, content:, javascript: or intent: links.
+    val url = o.optJSONObject("scoreboard")?.optString("url").orEmpty().trim()
+    if (url.isNotEmpty() && !url.startsWith("https://", true) && !url.startsWith("http://", true)) return
+    overlay.setScene(o.toString())
+  }
+
+  override fun setPicture(json: String) {
+    if (json.length > 2_000) return
+    effects.setPicture(Picture.from(json), controller.stream.isOnPreview)
+    pushState()
+  }
+
+  override fun setZoom(level: Double) {
+    controls.setZoom(level.toFloat())
+    pushState()
+  }
+
+  override fun setTorch(on: Boolean) {
+    if (!controls.setTorch(on) && on) pushToast("This camera has no light.", false)
+    pushState()
+  }
+
+  override fun setAutoFocus(on: Boolean) {
+    controls.setAutoFocus(on)
+    pushState()
+  }
+
+  override fun focusAt(x: Double, y: Double) {
+    controls.focusAt(preview, x, y)
+    pushState()
+  }
+
+  override fun setExposure(value: Int) {
+    controls.setExposure(value)
+    pushState()
+  }
+
+  override fun setStabilization(on: Boolean) {
+    if (!controls.setStabilization(on) && on) pushToast("This camera does not support stabilization.", false)
+    pushState()
+  }
+
+  override fun startRecording() {
+    if (!controller.prepared || !controller.stream.isOnPreview) {
+      pushToast("Camera is not ready yet.", true)
+      return
+    }
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+      checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+    ) {
+      requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), REQ_STORAGE)
+      return
+    }
+    if (recorder.start()) pushToast("Recording started.", false)
+  }
+
+  override fun stopRecording() = recorder.stop()
 
   override fun saveStreamKey(key: String) {
     val clean = key.trim()
@@ -345,7 +501,7 @@ class MainActivity : Activity(), WebBridge.Host {
   }
 
   override fun setVideoConfig(mode: String, height: Int, fps: Int) {
-    if (controller.stream.isStreaming) return
+    if (busy()) return
     val wanted = VideoQuality.from(mode, height, fps)
     if (wanted == requestedQuality && controller.prepared) return // already set up for this
     requestedQuality = wanted
@@ -363,8 +519,8 @@ class MainActivity : Activity(), WebBridge.Host {
   }
 
   override fun installUpdate(apkUrl: String) {
-    if (controller.stream.isStreaming) {
-      pushToast("Stop the live stream before updating.", false)
+    if (busy()) {
+      pushToast("Stop the live stream and recording before updating.", false)
       return
     }
     updater.start(apkUrl)
@@ -373,5 +529,8 @@ class MainActivity : Activity(), WebBridge.Host {
   private companion object {
     const val JS_NAME = "NexoraNative"
     const val REQ_PERMS = 1
+    const val REQ_STORAGE = 2
+    const val REQ_FILE = 3
+    const val MAX_SCENE_CHARS = 64_000
   }
 }

@@ -24,6 +24,16 @@ class WebBridge(private val host: Host) {
     fun clearStreamKey()
     fun setVideoConfig(mode: String, height: Int, fps: Int)
     fun installUpdate(apkUrl: String)
+    fun setScene(json: String)
+    fun setPicture(json: String)
+    fun setZoom(level: Double)
+    fun setTorch(on: Boolean)
+    fun setAutoFocus(on: Boolean)
+    fun focusAt(x: Double, y: Double)
+    fun setExposure(value: Int)
+    fun setStabilization(on: Boolean)
+    fun startRecording()
+    fun stopRecording()
   }
 
   @JavascriptInterface
@@ -55,6 +65,36 @@ class WebBridge(private val host: Host) {
 
   @JavascriptInterface
   fun installUpdate(apkUrl: String) = guarded { host.installUpdate(apkUrl) }
+
+  @JavascriptInterface
+  fun setScene(json: String) = guarded { host.setScene(json) }
+
+  @JavascriptInterface
+  fun setPicture(json: String) = guarded { host.setPicture(json) }
+
+  @JavascriptInterface
+  fun setZoom(level: Double) = guarded { host.setZoom(level) }
+
+  @JavascriptInterface
+  fun setTorch(on: Boolean) = guarded { host.setTorch(on) }
+
+  @JavascriptInterface
+  fun setAutoFocus(on: Boolean) = guarded { host.setAutoFocus(on) }
+
+  @JavascriptInterface
+  fun focusAt(x: Double, y: Double) = guarded { host.focusAt(x, y) }
+
+  @JavascriptInterface
+  fun setExposure(value: Int) = guarded { host.setExposure(value) }
+
+  @JavascriptInterface
+  fun setStabilization(on: Boolean) = guarded { host.setStabilization(on) }
+
+  @JavascriptInterface
+  fun startRecording() = guarded { host.startRecording() }
+
+  @JavascriptInterface
+  fun stopRecording() = guarded { host.stopRecording() }
 
   private fun guarded(block: () -> Unit) {
     if (!host.isTrustedPage()) return

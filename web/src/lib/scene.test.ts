@@ -1,0 +1,114 @@
+import { describe, expect, it } from 'vitest'
+import {
+  composeScene,
+  fitInside,
+  imageHeightPct,
+  MAX_ITEMS,
+  newImageItem,
+  newTextItem,
+  placeAt,
+  sanitizeItems,
+  sanitizeScene,
+  sceneMatches,
+  usedImageIds,
+} from './scene'
+import { matchingPreset, NEUTRAL, PICTURE_PRESETS, pictureCssFilter, sanitizePicture } from './picture'
+
+describe('scene items', () => {
+  it('starts a logo in the top-right corner, fully on the canvas', () => {
+    const logo = newImageItem('abc123', 1, 'Club logo')
+    expect(logo.x + logo.w).toBeLessThanOrEqual(100)
+    expect(logo.y).toBeLessThan(10)
+    expect(logo.y + imageHeightPct(logo)).toBeLessThanOrEqual(100)
+  })
+
+  it('keeps a very tall picture small enough to fit', () => {
+    const tall = newImageItem('abc123', 5, 'Banner')
+    expect(tall.y + imageHeightPct(tall)).toBeLessThanOrEqual(100)
+  })
+
+  it('keeps images inside the canvas when moved too far', () => {
+    const logo = { ...newImageItem('abc123', 1, 'L'), x: 150, y: -20 }
+    const fixed = fitInside(logo)
+    expect(fixed.x).toBe(100 - fixed.w)
+    expect(fixed.y).toBe(0)
+  })
+
+  it('places items at the nine spots', () => {
+    const t = newTextItem(0)
+    const size = { w: 20, h: 10 }
+    expect(placeAt(t, 'tl', size)).toMatchObject({ x: 2.5, y: 3.5 })
+    expect(placeAt(t, 'c', size)).toMatchObject({ x: 40, y: 45 })
+    expect(placeAt(t, 'br', size)).toMatchObject({ x: 77.5, y: 86.5 })
+  })
+
+  it('drops malformed items, duplicate ids and bad image ids', () => {
+    const good = newTextItem(0)
+    const items = sanitizeItems([
+      good,
+      { ...good },
+      { kind: 'image', imageId: '../../etc', w: 10 },
+      { kind: 'video' },
+      null,
+      'text',
+      { kind: 'text', text: 'x'.repeat(500), size: 9999, color: 'red', bg: 'weird' },
+    ])
+    expect(items).toHaveLength(2)
+    expect(items[1]).toMatchObject({ kind: 'text', size: 200, color: '#ffffff', bg: 'dark' })
+    expect((items[1] as { text: string }).text).toHaveLength(120)
+  })
+
+  it('limits the number of layers', () => {
+    const many = Array.from({ length: MAX_ITEMS + 5 }, (_, i) => newTextItem(i))
+    expect(sanitizeItems(many)).toHaveLength(MAX_ITEMS)
+  })
+
+  it('only accepts web links for the scoreboard', () => {
+    expect(sanitizeScene({ scoreboard: { url: 'javascript:alert(1)', visible: true } }).scoreboard).toEqual({
+      url: '',
+      visible: false,
+    })
+    expect(sanitizeScene({ scoreboard: { url: 'https://x.web.app/o', visible: true } }).scoreboard.visible).toBe(true)
+    expect(sanitizeScene('nonsense').items).toEqual([])
+  })
+
+  it('hides the scoreboard when there is no link', () => {
+    expect(composeScene('', true, []).scoreboard.visible).toBe(false)
+    expect(composeScene(' https://a.b/c ', true, []).scoreboard).toEqual({ url: 'https://a.b/c', visible: true })
+  })
+
+  it('knows which pictures are still used', () => {
+    const a = newImageItem('aaa111', 1, 'A')
+    const b = newImageItem('bbb222', 1, 'B')
+    const ids = usedImageIds([a], [{ id: 's', name: 'S', scoreboardVisible: true, items: [b] }])
+    expect([...ids].sort()).toEqual(['aaa111', 'bbb222'])
+  })
+
+  it('recognises the scene that is on screen', () => {
+    const t = newTextItem(0)
+    const s = { id: 's', name: 'Match', scoreboardVisible: true, items: [t] }
+    expect(sceneMatches(s, true, [t])).toBe(true)
+    expect(sceneMatches(s, false, [t])).toBe(false)
+    expect(sceneMatches(s, true, [{ ...t, visible: false }])).toBe(false)
+  })
+})
+
+describe('picture', () => {
+  it('clamps values and fills missing ones with 0', () => {
+    expect(sanitizePicture({ brightness: 500, sharpness: -40, warmth: 'hot' })).toEqual({
+      ...NEUTRAL,
+      brightness: 100,
+    })
+  })
+
+  it('finds the matching preset', () => {
+    expect(matchingPreset(NEUTRAL)).toBe('natural')
+    expect(matchingPreset(PICTURE_PRESETS[1].value)).toBe('vivid')
+    expect(matchingPreset({ ...NEUTRAL, contrast: 3 })).toBeNull()
+  })
+
+  it('adds no browser filter when nothing changed', () => {
+    expect(pictureCssFilter(NEUTRAL)).toBe('none')
+    expect(pictureCssFilter({ ...NEUTRAL, warmth: 50 })).toContain('sepia')
+  })
+})
