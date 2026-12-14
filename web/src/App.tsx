@@ -1,8 +1,28 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Layers, LoaderCircle, Mic, MicOff, Settings as SettingsIcon, Smartphone, Square, SwitchCamera } from 'lucide-react'
-import { isActive, type NativeState } from './lib/bridge'
+import {
+  Download,
+  Layers,
+  LoaderCircle,
+  Mic,
+  MicOff,
+  Settings as SettingsIcon,
+  Smartphone,
+  Square,
+  SwitchCamera,
+  X,
+} from 'lucide-react'
+import { APP_RELEASES_URL, isActive, supportsVideoConfig, type NativeState } from './lib/bridge'
 import { formatBitrate, formatDuration } from './lib/format'
-import { loadSettings, saveSettings, validateServerUrl, type Settings } from './lib/settings'
+import {
+  effectiveQuality,
+  loadSettings,
+  qualityLabel,
+  saveSettings,
+  validateServerUrl,
+  type Settings,
+  type VideoQuality,
+} from './lib/settings'
+import { fetchLatestRelease, isNewer, type LatestRelease } from './lib/update'
 import { useNative, useNow } from './lib/useNative'
 import { BrowserStage } from './components/BrowserStage'
 import { SettingsSheet } from './components/SettingsSheet'
@@ -23,6 +43,37 @@ export default function App() {
   useEffect(() => {
     native?.setOverlay(settings.overlayUrl, settings.overlayVisible)
   }, [native, settings.overlayUrl, settings.overlayVisible])
+
+  // Tell the shell which video quality to use (only between streams; the shell ignores repeats).
+  const eff = effectiveQuality(settings.quality)
+  useEffect(() => {
+    if (!active && supportsVideoConfig(native)) native!.setVideoConfig!(eff.mode, eff.height, eff.fps)
+  }, [native, active, eff.mode, eff.height, eff.fps])
+
+  // Look for a newer phone app once per start.
+  const [update, setUpdate] = useState<LatestRelease | null>(null)
+  const [updateHidden, setUpdateHidden] = useState(false)
+  useEffect(() => {
+    if (!native || !state.appVersion) return
+    let cancelled = false
+    fetchLatestRelease().then((r) => {
+      if (!cancelled && r && isNewer(r.version, state.appVersion)) setUpdate(r)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [native, state.appVersion])
+
+  const startUpdate = () => {
+    if (!update) return
+    if (native?.installUpdate) {
+      native.installUpdate(update.apkUrl)
+      setUpdateHidden(true)
+    } else {
+      // App 0.1.0 has no in-app updater: this link opens in the phone's browser and downloads the APK.
+      window.location.href = update.apkUrl
+    }
+  }
 
   const updateSettings = (s: Settings) => {
     setSettings(s)
@@ -74,12 +125,32 @@ export default function App() {
                 {formatBitrate(state.bitrateKbps)}
               </span>
             )}
+            {(!native || state.video) && (
+              <span className="glass rounded-lg px-2.5 py-1.5 text-xs text-fg-2">
+                {qualityLabel(state.video ? { ...settings.quality, ...state.video } as VideoQuality : eff)}
+              </span>
+            )}
             {state.muted && (
               <span className="flex items-center gap-1 rounded-lg bg-danger-soft px-2.5 py-1.5 text-xs font-medium text-danger">
                 <MicOff size={13} /> Muted
               </span>
             )}
           </div>
+
+          {update && !updateHidden && !active && (
+            <div className="pointer-events-auto glass flex max-w-sm items-center gap-2.5 rounded-xl py-2 pr-2 pl-3 text-xs text-fg">
+              <Download size={16} className="shrink-0 text-accent-text" />
+              <span className="flex-1">
+                New app version <b>{update.version}</b> is ready.
+              </span>
+              <button type="button" className="btn btn-primary h-8 px-3 text-xs" onClick={startUpdate}>
+                Update
+              </button>
+              <button type="button" aria-label="Later" className="px-1 text-muted" onClick={() => setUpdateHidden(true)}>
+                <X size={16} />
+              </button>
+            </div>
+          )}
 
           {!native && (
             <div className="pointer-events-auto glass flex max-w-xs items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] text-fg-2">
@@ -157,9 +228,14 @@ export default function App() {
         title="Open the NEXORA Live app"
         onClose={() => setNeedApp(false)}
         actions={
-          <button type="button" className="btn btn-primary" onClick={() => setNeedApp(false)}>
-            OK
-          </button>
+          <>
+            <button type="button" className="btn btn-ghost" onClick={() => setNeedApp(false)}>
+              Close
+            </button>
+            <a className="btn btn-primary" href={APP_RELEASES_URL} target="_blank" rel="noreferrer">
+              Get the app
+            </a>
+          </>
         }
       >
         A browser cannot send video to Facebook. Install the NEXORA Live app on your Android phone and go live from

@@ -42,6 +42,9 @@ class MainActivity : Activity(), WebBridge.Host {
   @Volatile private var trusted = false
   @Volatile private var overlayStatus = "none"
   private var surfaceReady = false
+  private lateinit var updater: AppUpdater
+  /** Last quality the web app asked for (the phone may be using a fallback). */
+  private var requestedQuality: VideoQuality? = null
 
   // ---------------------------------------------------------------- lifecycle
 
@@ -54,6 +57,7 @@ class MainActivity : Activity(), WebBridge.Host {
     WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
 
     keys = SecureKeyStore(this)
+    updater = AppUpdater(this, ::pushToast)
     controller = StreamController(this, onChange = ::pushState, onToast = ::pushToast)
     overlay = OverlayRenderer(this, controller.stream.getGlInterface()) { status ->
       overlayStatus = status
@@ -133,6 +137,7 @@ class MainActivity : Activity(), WebBridge.Host {
   }
 
   override fun onDestroy() {
+    updater.release()
     controller.release()
     overlay.release()
     ui.removeJavascriptInterface(JS_NAME)
@@ -143,9 +148,13 @@ class MainActivity : Activity(), WebBridge.Host {
   // ---------------------------------------------------------------- setup helpers
 
   private fun onPermissionsReady() {
-    if (!controller.prepared && !controller.prepare()) {
-      pushToast("This phone could not set up the camera or microphone at 720p.", true)
-      return
+    if (!controller.prepared) {
+      val wanted = VideoQuality.load(this)
+      requestedQuality = wanted
+      if (controller.prepare(wanted) == null) {
+        pushToast("This phone could not set up the camera or microphone.", true)
+        return
+      }
     }
     startPreviewIfReady()
   }
@@ -275,6 +284,14 @@ class MainActivity : Activity(), WebBridge.Host {
     .put("overlayStatus", overlayStatus)
     .put("message", controller.message)
     .put("appVersion", BuildConfig.VERSION_NAME)
+    .put(
+      "video",
+      JSONObject()
+        .put("mode", controller.quality.mode)
+        .put("height", controller.quality.height)
+        .put("fps", controller.quality.fps)
+        .put("targetKbps", controller.targetKbps),
+    )
     .toString()
 
   override fun onUi(block: () -> Unit) {
@@ -325,6 +342,32 @@ class MainActivity : Activity(), WebBridge.Host {
     if (controller.stream.isStreaming) return
     keys.clear()
     pushState()
+  }
+
+  override fun setVideoConfig(mode: String, height: Int, fps: Int) {
+    if (controller.stream.isStreaming) return
+    val wanted = VideoQuality.from(mode, height, fps)
+    if (wanted == requestedQuality && controller.prepared) return // already set up for this
+    requestedQuality = wanted
+    wanted.save(this)
+    if (!hasAvPermissions()) return // used once permission is granted
+    val used = controller.prepare(wanted)
+    if (used == null) {
+      pushToast("This phone could not set up the camera at this quality.", true)
+      return
+    }
+    if (!wanted.auto && used != wanted) {
+      pushToast("This phone cannot stream ${wanted.height}p at ${wanted.fps} FPS. Using 720p 30 FPS.", true)
+    }
+    startPreviewIfReady()
+  }
+
+  override fun installUpdate(apkUrl: String) {
+    if (controller.stream.isStreaming) {
+      pushToast("Stop the live stream before updating.", false)
+      return
+    }
+    updater.start(apkUrl)
   }
 
   private companion object {

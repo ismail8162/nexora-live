@@ -9,6 +9,7 @@ import com.pedro.common.StreamingStatsReport
 import com.pedro.encoder.input.sources.audio.MicrophoneSource
 import com.pedro.encoder.input.sources.video.Camera2Source
 import com.pedro.library.generic.GenericStream
+import com.pedro.library.util.QueueAwareBitrateAdapter
 
 /**
  * Camera + mic -> H.264/AAC -> RTMPS, using RootEncoder's GenericStream.
@@ -36,19 +37,53 @@ class StreamController(
   @Volatile var liveSince = 0L; private set
   @Volatile var message = ""; private set
 
+  /** The video setting actually in use (may differ from the request if the phone could not do it). */
+  @Volatile var quality: VideoQuality = VideoQuality.AUTO; private set
+  /** Current target video bitrate in kbps (moves in auto mode). */
+  @Volatile var targetKbps = 0; private set
+
   var prepared = false; private set
+  private var audioPrepared = false
   private var userStopped = false
   /** Held only while streaming, to scrub it out of error text. */
   private var activeKey: String? = null
 
-  fun prepare(): Boolean {
-    prepared = try {
-      stream.prepareVideo(VIDEO_W, VIDEO_H, VIDEO_BITRATE, fps = FPS, iFrameInterval = KEYFRAME_SECONDS, rotation = 0) &&
-        stream.prepareAudio(AUDIO_SAMPLE_RATE, true, AUDIO_BITRATE)
-    } catch (_: Exception) {
-      false
+  /** Auto mode: lowers the bitrate when the upload queue grows, raises it again when the network recovers. */
+  private val bitrateAdapter = QueueAwareBitrateAdapter(
+    VideoQuality.AUTO_MAX_BPS + AUDIO_BITRATE,
+    VideoQuality.AUTO_MIN_BPS + AUDIO_BITRATE,
+  ) { total ->
+    val video = (total - AUDIO_BITRATE).coerceAtLeast(VideoQuality.AUTO_MIN_BPS)
+    runCatching { stream.setVideoBitrateOnFly(video) }
+    targetKbps = video / 1000
+  }
+
+  /**
+   * Sets up camera, encoder and mic for [wanted]. Preview must be stopped first.
+   * Falls back to 720p 30fps when the phone cannot do the requested size/fps.
+   * Returns the quality actually used, or null when even the fallback failed.
+   */
+  fun prepare(wanted: VideoQuality): VideoQuality? {
+    if (stream.isStreaming) return quality
+    stopPreview()
+    val used = listOf(wanted, VideoQuality.SAFE).distinct().firstOrNull { tryPrepareVideo(it) }
+    if (used != null && !audioPrepared) {
+      audioPrepared = runCatching { stream.prepareAudio(AUDIO_SAMPLE_RATE, true, AUDIO_BITRATE) }.getOrDefault(false)
     }
-    return prepared
+    prepared = used != null && audioPrepared
+    if (prepared) {
+      // A manual 720p30 fallback still behaves like the user's choice of mode when that was auto.
+      quality = if (wanted.auto && used == VideoQuality.SAFE) VideoQuality.AUTO else used!!
+      targetKbps = quality.bitrate / 1000
+    }
+    onChange()
+    return if (prepared) quality else null
+  }
+
+  private fun tryPrepareVideo(q: VideoQuality): Boolean = try {
+    stream.prepareVideo(q.width, q.height, q.bitrate, fps = q.fps, iFrameInterval = KEYFRAME_SECONDS, rotation = 0)
+  } catch (_: Exception) {
+    false
   }
 
   fun startPreview(view: SurfaceView) {
@@ -118,7 +153,12 @@ class StreamController(
 
   // ---- ConnectChecker (called from RootEncoder threads) ----
 
-  override fun onConnectionStarted(url: String) {}
+  override fun onConnectionStarted(url: String) = main.postSafe {
+    bitrateAdapter.reset()
+    // Every stream starts at full quality; auto mode lowers it from there if needed.
+    runCatching { stream.setVideoBitrateOnFly(quality.bitrate) }
+    targetKbps = quality.bitrate / 1000
+  }
 
   override fun onConnectionSuccess() = main.postSafe {
     status = "live"
@@ -162,6 +202,7 @@ class StreamController(
   override fun onAuthSuccess() {}
 
   override fun onStreamingStats(report: StreamingStatsReport) = main.postSafe {
+    if (quality.auto) bitrateAdapter.onStreamingStats(report)
     bitrateKbps = report.smoothedBitrate / 1000
     onChange()
   }
@@ -171,10 +212,6 @@ class StreamController(
   }
 
   companion object {
-    const val VIDEO_W = 1280
-    const val VIDEO_H = 720
-    const val FPS = 30
-    const val VIDEO_BITRATE = 2_500_000
     const val KEYFRAME_SECONDS = 2
     const val AUDIO_SAMPLE_RATE = 44_100
     const val AUDIO_BITRATE = 128_000

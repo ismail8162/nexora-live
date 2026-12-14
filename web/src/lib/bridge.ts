@@ -27,6 +27,14 @@ export interface NativeState {
   message: string
   /** Shell version, e.g. "0.1.0". */
   appVersion: string
+  /** Video settings the phone is actually using (missing on app 0.1.0). */
+  video?: {
+    mode: 'auto' | 'manual'
+    height: number
+    fps: number
+    /** Target video bitrate in kbps (in auto mode, the current adapted value). */
+    targetKbps: number
+  }
 }
 
 export interface NexoraNative {
@@ -38,6 +46,17 @@ export interface NexoraNative {
   setOverlay(url: string, visible: boolean): void
   saveStreamKey(key: string): void
   clearStreamKey(): void
+  /** Added in app 0.2.0. Only applied while not streaming. */
+  setVideoConfig?(mode: string, height: number, fps: number): void
+  /** Added in app 0.2.0. Downloads the APK (GitHub release of this project only) and opens the installer. */
+  installUpdate?(apkUrl: string): void
+}
+
+/** Where a newer phone app can be downloaded. */
+export const APP_RELEASES_URL = 'https://github.com/ismail8162/nexora-live/releases/latest'
+
+export function supportsVideoConfig(native: NexoraNative | null): boolean {
+  return !!native && typeof native.setVideoConfig === 'function'
 }
 
 export type NativeEvent =

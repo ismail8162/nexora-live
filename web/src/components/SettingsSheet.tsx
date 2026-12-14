@@ -1,9 +1,14 @@
 import { useState } from 'react'
 import { Eye, EyeOff, KeyRound, Lock, Trash2, X } from 'lucide-react'
 import type { NativeState, NexoraNative } from '../lib/bridge'
-import { isActive } from '../lib/bridge'
+import { APP_RELEASES_URL, isActive, supportsVideoConfig } from '../lib/bridge'
 import {
   FACEBOOK_SERVER_URL,
+  FPS_OPTIONS,
+  HEIGHTS,
+  gbPerHour,
+  videoKbps,
+  type VideoQuality,
   splitCombinedUrl,
   validateOverlayUrl,
   validateServerUrl,
@@ -66,6 +71,7 @@ function SettingsForm({
   const [serverUrl, setServerUrl] = useState(settings.serverUrl)
   const [overlayUrl, setOverlayUrl] = useState(settings.overlayUrl)
   const [overlayVisible, setOverlayVisible] = useState(settings.overlayVisible)
+  const [quality, setQuality] = useState<VideoQuality>(settings.quality)
   const [key, setKey] = useState('')
   const [showKey, setShowKey] = useState(false)
   const [tried, setTried] = useState(false)
@@ -91,7 +97,7 @@ function SettingsForm({
       native.saveStreamKey(key.trim())
       setKey('')
     }
-    onSave({ serverUrl: serverUrl.trim(), overlayUrl: overlayUrl.trim(), overlayVisible })
+    onSave({ serverUrl: serverUrl.trim(), overlayUrl: overlayUrl.trim(), overlayVisible, quality })
     onClose()
   }
 
@@ -190,6 +196,13 @@ function SettingsForm({
           </p>
         </section>
 
+        <QualitySection
+          value={quality}
+          onChange={setQuality}
+          locked={streaming}
+          needsUpdate={!!native && !supportsVideoConfig(native)}
+        />
+
         <section className="space-y-2">
           <h3 className="text-xs font-semibold tracking-wider text-muted uppercase">Scoreboard overlay</h3>
           <label className="block text-sm font-medium" htmlFor="overlay">
@@ -225,5 +238,119 @@ function SettingsForm({
         </button>
       </footer>
     </>
+  )
+}
+
+function QualitySection({
+  value,
+  onChange,
+  locked,
+  needsUpdate,
+}: {
+  value: VideoQuality
+  onChange: (q: VideoQuality) => void
+  locked: boolean
+  needsUpdate: boolean
+}) {
+  const manual = value.mode === 'manual'
+  const disabled = locked || needsUpdate
+  const mbps = (videoKbps(value) / 1000).toFixed(1)
+  return (
+    <section className="space-y-3">
+      <h3 className="text-xs font-semibold tracking-wider text-muted uppercase">Video quality</h3>
+
+      {needsUpdate && (
+        <p className="rounded-lg bg-warning-soft p-3 text-xs text-warning">
+          This needs the new NEXORA Live app.{' '}
+          <a href={APP_RELEASES_URL} className="font-semibold underline">
+            Download the update
+          </a>
+        </p>
+      )}
+
+      <Segmented
+        label="Quality mode"
+        disabled={disabled}
+        value={value.mode}
+        options={[
+          { value: 'auto', label: 'Auto' },
+          { value: 'manual', label: 'Manual' },
+        ]}
+        onChange={(mode) => onChange({ ...value, mode: mode as VideoQuality['mode'] })}
+      />
+
+      {manual ? (
+        <>
+          <div className="space-y-1.5">
+            <span className="text-sm font-medium">Resolution</span>
+            <Segmented
+              label="Resolution"
+              disabled={disabled}
+              value={String(value.height)}
+              options={HEIGHTS.map((h) => ({ value: String(h), label: `${h}p` }))}
+              onChange={(h) => onChange({ ...value, height: Number(h) as VideoQuality['height'] })}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <span className="text-sm font-medium">Frame rate</span>
+            <Segmented
+              label="Frame rate"
+              disabled={disabled}
+              value={String(value.fps)}
+              options={FPS_OPTIONS.map((f) => ({ value: String(f), label: `${f} FPS` }))}
+              onChange={(f) => onChange({ ...value, fps: Number(f) as VideoQuality['fps'] })}
+            />
+          </div>
+          <p className="text-xs text-muted">
+            Fixed {mbps} Mbps · about {gbPerHour(value).toFixed(1)} GB of data per hour.
+            {value.fps === 60 && ' 60 FPS works only if the phone camera supports it.'}
+            {value.height === 1080 && ' 1080p needs fast, steady internet.'}
+          </p>
+        </>
+      ) : (
+        <p className="text-xs text-muted">
+          720p, 30 FPS. Quality goes down by itself when the internet is weak and back up when it improves, so the
+          stream keeps running. At most about {gbPerHour(value).toFixed(1)} GB of data per hour.
+        </p>
+      )}
+      {locked && <p className="text-xs text-warning">Stop the stream to change video quality.</p>}
+    </section>
+  )
+}
+
+function Segmented({
+  label,
+  value,
+  options,
+  onChange,
+  disabled,
+}: {
+  label: string
+  value: string
+  options: { value: string; label: string }[]
+  onChange: (v: string) => void
+  disabled?: boolean
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} className="flex gap-1 rounded-xl bg-surface-2 p-1">
+      {options.map((o) => {
+        const on = o.value === value
+        return (
+          <button
+            key={o.value}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            disabled={disabled}
+            onClick={() => onChange(o.value)}
+            className={`h-9 flex-1 rounded-lg text-[13px] font-semibold transition disabled:opacity-45 ${
+              on ? 'bg-accent text-on-accent' : 'text-fg-2'
+            }`}
+          >
+            {o.label}
+          </button>
+        )
+      })}
+    </div>
   )
 }

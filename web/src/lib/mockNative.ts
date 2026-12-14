@@ -9,7 +9,12 @@ export function installMockIfRequested(): void {
   if (!new URLSearchParams(location.search).has('mock')) return
   if (window.NexoraNative) return
 
-  let state: NativeState = { ...DEFAULT_STATE, appVersion: 'mock' }
+  // An old version number, so the "new app version" banner can be tested against the real GitHub release.
+  let state: NativeState = {
+    ...DEFAULT_STATE,
+    appVersion: '0.0.1',
+    video: { mode: 'auto', height: 720, fps: 30, targetKbps: 3000 },
+  }
   let timer = 0
 
   const emit = () => window.nexoraEvent?.(JSON.stringify({ type: 'state', state }))
@@ -44,6 +49,16 @@ export function installMockIfRequested(): void {
       window.nexoraEvent?.(JSON.stringify({ type: 'toast', text: 'Stream key saved on this phone.' }))
     },
     clearStreamKey: () => set({ hasSavedKey: false }),
+    setVideoConfig(mode, height, fps) {
+      const same = state.video && state.video.mode === mode && state.video.height === height && state.video.fps === fps
+      if (same) return
+      console.info('[mock] setVideoConfig', mode, height, fps)
+      set({ video: { mode: mode as 'auto' | 'manual', height, fps, targetKbps: mode === 'auto' ? 3000 : 0 } })
+    },
+    installUpdate(url) {
+      console.info('[mock] installUpdate', url)
+      window.nexoraEvent?.(JSON.stringify({ type: 'toast', text: 'Downloading update…' }))
+    },
   }
 
   window.NexoraNative = mock

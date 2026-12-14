@@ -22,6 +22,8 @@ class WebBridge(private val host: Host) {
     fun setOverlay(url: String, visible: Boolean)
     fun saveStreamKey(key: String)
     fun clearStreamKey()
+    fun setVideoConfig(mode: String, height: Int, fps: Int)
+    fun installUpdate(apkUrl: String)
   }
 
   @JavascriptInterface
@@ -47,6 +49,12 @@ class WebBridge(private val host: Host) {
 
   @JavascriptInterface
   fun clearStreamKey() = guarded { host.clearStreamKey() }
+
+  @JavascriptInterface
+  fun setVideoConfig(mode: String, height: Int, fps: Int) = guarded { host.setVideoConfig(mode, height, fps) }
+
+  @JavascriptInterface
+  fun installUpdate(apkUrl: String) = guarded { host.installUpdate(apkUrl) }
 
   private fun guarded(block: () -> Unit) {
     if (!host.isTrustedPage()) return

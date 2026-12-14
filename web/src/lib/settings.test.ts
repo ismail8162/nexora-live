@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { FACEBOOK_SERVER_URL, splitCombinedUrl, validateOverlayUrl, validateServerUrl, validateStreamKey } from './settings'
+import {
+  effectiveQuality,
+  FACEBOOK_SERVER_URL,
+  gbPerHour,
+  splitCombinedUrl,
+  validateOverlayUrl,
+  validateServerUrl,
+  validateStreamKey,
+} from './settings'
+import { isNewer, parseRelease } from './update'
 import { isActive, parseEvent, parseState } from './bridge'
 import { formatDuration } from './format'
 
@@ -41,6 +50,37 @@ describe('bridge parsing', () => {
     expect(isActive('live')).toBe(true)
     expect(isActive('error')).toBe(false)
   })
+})
+
+describe('update check', () => {
+  it('compares versions', () => {
+    expect(isNewer('v0.2.0', '0.1.0')).toBe(true)
+    expect(isNewer('0.1.0', '0.1.0')).toBe(false)
+    expect(isNewer('0.1.9', '0.2.0')).toBe(false)
+    expect(isNewer('1.0.0', '0.9.9')).toBe(true)
+    expect(isNewer('v0.2.0', 'mock')).toBe(false)
+  })
+  it('reads a GitHub release', () =>
+    expect(
+      parseRelease({
+        tag_name: 'v0.2.0',
+        html_url: 'https://github.com/x/y/releases/tag/v0.2.0',
+        assets: [{ name: 'NEXORA-Live-0.2.0.apk', browser_download_url: 'https://github.com/x/y/releases/download/v0.2.0/a.apk' }],
+      }),
+    ).toEqual({
+      version: '0.2.0',
+      apkUrl: 'https://github.com/x/y/releases/download/v0.2.0/a.apk',
+      pageUrl: 'https://github.com/x/y/releases/tag/v0.2.0',
+    }))
+  it('ignores a release without an apk', () => expect(parseRelease({ tag_name: 'v1.0.0', assets: [] })).toBeNull())
+})
+
+describe('video quality', () => {
+  it('auto is 720p30 with a moving bitrate', () =>
+    expect(effectiveQuality({ mode: 'auto', height: 240, fps: 60 })).toEqual({ mode: 'auto', height: 720, fps: 30 }))
+  it('manual keeps the choice', () =>
+    expect(effectiveQuality({ mode: 'manual', height: 480, fps: 60 })).toEqual({ mode: 'manual', height: 480, fps: 60 }))
+  it('data per hour', () => expect(gbPerHour({ mode: 'manual', height: 720, fps: 30 })).toBeCloseTo(1.18, 1))
 })
 
 describe('formatDuration', () => {
