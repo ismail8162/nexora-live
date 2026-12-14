@@ -18,6 +18,7 @@ import {
   PanelBottom,
   Settings as SettingsIcon,
   Smartphone,
+  Sparkles,
   Square,
   SwitchCamera,
   X,
@@ -50,6 +51,10 @@ import {
   usedImageIds,
   type OverlayItem,
   type SavedScene,
+  loadCommentsBox,
+  saveCommentsBox,
+  SAMPLE_COMMENTS,
+  type CommentsBox,
 } from "./lib/scene";
 import {
   effectiveQuality,
@@ -65,6 +70,7 @@ import { fetchLatestRelease, isNewer, type LatestRelease } from "./lib/update";
 import { useNative, useNow } from "./lib/useNative";
 import { BrowserStage } from "./components/BrowserStage";
 import { CameraPanel } from "./components/CameraPanel";
+import { ExtrasPanel } from "./components/ExtrasPanel";
 import { LayersPanel } from "./components/LayersPanel";
 import { LayoutEditor } from "./components/LayoutEditor";
 import { PicturePanel } from "./components/PicturePanel";
@@ -72,7 +78,7 @@ import { ScenesPanel } from "./components/ScenesPanel";
 import { SettingsSheet } from "./components/SettingsSheet";
 import { Dialog, RailButton, ToastView, Wordmark } from "./components/ui";
 
-type PanelName = "camera" | "picture" | "layers" | "scenes";
+type PanelName = "camera" | "picture" | "layers" | "scenes" | "extras";
 
 /** In `npm run dev` with ?mock=1 the fake phone also shows the browser preview, for testing. */
 const isMock = () =>
@@ -87,6 +93,7 @@ export default function App() {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [panel, setPanel] = useState<PanelName | null>(null);
   const [sbBox, setSbBox] = useState<ScoreboardBox>(loadScoreboardBox);
+  const [commentsBox, setCommentsBox] = useState<CommentsBox>(loadCommentsBox);
   // The layout editor is open while this is not null; "" means nothing picked yet.
   const [editing, setEditing] = useState<string | null>(null);
   const [confirmStop, setConfirmStop] = useState(false);
@@ -103,9 +110,19 @@ export default function App() {
   const recording = !!state.recording;
   const now = useNow(live || recording);
 
+  // Comments in the video: the real ones while a Facebook-login live runs; two examples only while
+  // nothing is live or recording (so the box can be placed), never fake comments in a real video.
+  const fbComments = state.facebook?.live ? (state.facebook.comments ?? []) : null;
+  const commentsKey = JSON.stringify(
+    fbComments ?? (active || recording ? [] : SAMPLE_COMMENTS),
+  );
   const scene = useMemo(
-    () => composeScene(settings.overlayUrl, settings.overlayVisible, items, sbBox),
-    [settings.overlayUrl, settings.overlayVisible, items, sbBox],
+    () =>
+      composeScene(settings.overlayUrl, settings.overlayVisible, items, sbBox, {
+        ...commentsBox,
+        list: JSON.parse(commentsKey),
+      }),
+    [settings.overlayUrl, settings.overlayVisible, items, sbBox, commentsBox, commentsKey],
   );
 
   // Tell the phone what to draw over the video, at start and whenever it changes.
@@ -409,6 +426,13 @@ export default function App() {
               <Clapperboard size={19} />
             </DockButton>
             <DockButton
+              label="Extras: screen, music, comments"
+              on={panel === "extras"}
+              onClick={() => openPanel("extras")}
+            >
+              <Sparkles size={19} />
+            </DockButton>
+            <DockButton
               label={
                 settings.overlayVisible && settings.overlayUrl
                   ? "Hide scoreboard"
@@ -501,6 +525,21 @@ export default function App() {
           setSheetOpen(true);
         }}
         say={say}
+      />
+      <ExtrasPanel
+        open={panel === "extras"}
+        onClose={() => setPanel(null)}
+        native={native}
+        state={state}
+        comments={commentsBox}
+        onComments={(b) => {
+          setCommentsBox(b);
+          saveCommentsBox(b);
+        }}
+        onOpenSettings={() => {
+          setPanel(null);
+          setSheetOpen(true);
+        }}
       />
       <ScenesPanel
         open={panel === "scenes"}

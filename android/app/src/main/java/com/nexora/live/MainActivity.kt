@@ -587,6 +587,7 @@ class MainActivity : Activity(), WebBridge.Host {
     val url = o.optJSONObject("scoreboard")?.optString("url").orEmpty().trim()
     if (url.isNotEmpty() && !url.startsWith("https://", true) && !url.startsWith("http://", true)) return
     overlay.setScene(o.toString())
+    facebook.commentsWanted = overlay.commentsVisible
   }
 
   override fun setPicture(json: String) {

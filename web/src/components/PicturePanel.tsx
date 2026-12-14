@@ -1,8 +1,16 @@
 import { RotateCcw } from 'lucide-react'
 import type { NexoraNative } from '../lib/bridge'
-import { supportsStudio } from '../lib/bridge'
-import { matchingPreset, NEUTRAL, PICTURE_PRESETS, PICTURE_SLIDERS, samePicture, type Picture } from '../lib/picture'
-import { NeedsUpdate, Panel, Section, Slider } from './Panel'
+import { supportsMedia, supportsStudio } from '../lib/bridge'
+import {
+  matchingPreset,
+  NEUTRAL,
+  PICTURE_EFFECTS,
+  PICTURE_PRESETS,
+  PICTURE_SLIDERS,
+  samePicture,
+  type Picture,
+} from '../lib/picture'
+import { Chip, NeedsUpdate, Panel, Section, Slider } from './Panel'
 
 export function PicturePanel({
   open,
@@ -31,7 +39,7 @@ export function PicturePanel({
                 key={p.id}
                 type="button"
                 aria-pressed={on}
-                onClick={() => onChange(p.value)}
+                onClick={() => onChange({ ...p.value, effect: picture.effect })}
                 className={`rounded-xl border px-2 py-2 text-left transition ${
                   on ? 'border-accent bg-accent/20' : 'border-line bg-surface-2'
                 }`}
@@ -44,11 +52,29 @@ export function PicturePanel({
         </div>
       </Section>
 
+      <Section title="Effect">
+        {native && !supportsMedia(native) ? (
+          <NeedsUpdate what="Effects" />
+        ) : (
+          <div className="flex flex-wrap gap-1.5">
+            {PICTURE_EFFECTS.map((e) => (
+              <Chip
+                key={e.value}
+                on={(picture.effect ?? 'none') === e.value}
+                onClick={() => onChange({ ...picture, effect: e.value })}
+              >
+                {e.label}
+              </Chip>
+            ))}
+          </div>
+        )}
+      </Section>
+
       <Section
         title="Adjust"
         right={
           !samePicture(picture, NEUTRAL) && (
-            <button type="button" className="flex items-center gap-1 text-xs text-accent-text" onClick={() => onChange(NEUTRAL)}>
+            <button type="button" className="flex items-center gap-1 text-xs text-accent-text" onClick={() => onChange({ ...NEUTRAL, effect: picture.effect })}>
               <RotateCcw size={13} /> Reset
             </button>
           )

@@ -27,7 +27,7 @@ import java.util.Locale
  * directly) and are drawn into one 1440x810 bitmap a few times a second; the bitmap goes to the
  * GL pipeline only when it changed:
  *  - the scoreboard page, loaded on its own at the top level, drawn first and placed by the
- *    scene's scoreboard box (x, y in percent of the picture, scale 0.3-1);
+ *    scene's scoreboard box (x, y in percent of the picture, scale 0.3-3);
  *  - our own compositor page for logos, images and text, which gets the layers pushed one way
  *    with evaluateJavascript.
  *
@@ -69,8 +69,7 @@ class OverlayRenderer(
 
   /** The scoreboard link [scoreBounds] was measured for. */
   val scoreBoundsUrl: String get() = scoreUrl
-  private val probe = Bitmap.createBitmap(PROBE_W, PROBE_H, Bitmap.Config.ARGB_8888)
-  private val probePixels = IntArray(PROBE_W * PROBE_H)
+  private val probeRow = IntArray(PX_W)
   private var probeTick = 0
   private var lastProbe: FloatArray? = null
   /** The box the scoreboard page has been told to use (null until it confirms). */
@@ -78,6 +77,10 @@ class OverlayRenderer(
 
   private var layersJson = EMPTY_LAYERS
   private var layersVisible = false
+
+  /** The scene shows the Facebook comments box (comments are then fetched while live). */
+  var commentsVisible = false
+    private set
   private var layerPageReady = false
 
   private val main = Handler(Looper.getMainLooper())
@@ -196,12 +199,17 @@ class OverlayRenderer(
       applyBox()
     }
 
-    // The layer page draws only logos, images and text.
+    // The layer page draws only logos, images, text and the Facebook comments box.
     val items = o.optJSONArray("items") ?: JSONArray()
-    layersVisible = (0 until items.length()).any { items.optJSONObject(it)?.optBoolean("visible") == true }
+    val comments = o.optJSONObject("comments")
+    commentsVisible = comments?.optBoolean("visible") == true
+    val commentsShown = commentsVisible && (comments?.optJSONArray("list")?.length() ?: 0) > 0
+    layersVisible = commentsShown ||
+      (0 until items.length()).any { items.optJSONObject(it)?.optBoolean("visible") == true }
     layersJson = JSONObject()
       .put("scoreboard", JSONObject().put("url", "").put("visible", false))
       .put("items", items)
+      .apply { if (comments != null) put("comments", comments) }
       .toString()
     pushLayers()
     afterChange()
@@ -263,13 +271,17 @@ class OverlayRenderer(
 
   private fun capture() {
     if (!visible()) return
-    if (scoreVisible && scoreReady && scoreView.width > 0 && probeTick++ % PROBE_EVERY == 0) measureScore()
     val bmp = buffers[next]
     bmp.eraseColor(Color.TRANSPARENT)
     val canvas = Canvas(bmp)
     if (scoreVisible && scoreReady && scoreView.width > 0) {
-      // The page places and sizes itself (applyBox), so it is drawn 1:1.
-      runCatching { scoreView.draw(canvas) }
+      // The page places and sizes itself (applyBox), so it is drawn 1:1, and only once per capture:
+      // a second, scaled draw (the old strip finder) made the strip jump up and down.
+      val drew = runCatching { scoreView.draw(canvas) }.isSuccess
+      if (drew && probeTick++ % PROBE_EVERY == 0) {
+        measureScore(bmp) // the bitmap holds only the scoreboard so far
+        ensureBox()
+      }
     }
     if (layersVisible && layerPageReady && layerView.width > 0) runCatching { layerView.draw(canvas) }
     val prev = shown
@@ -287,35 +299,54 @@ class OverlayRenderer(
   private fun applyBox() {
     if (!scoreReady) return
     val b = box
-    val f = { v: Float -> String.format(Locale.US, "%.4f", v) }
-    val css = "html{transform-origin:0 0!important;" +
-      "transform:translate(${f(b.x)}vw,${f(b.y)}vh) scale(${f(b.scale)})!important;overflow:hidden!important}"
-    val js = "(()=>{let s=document.getElementById('__nxlBox');" +
-      "if(!s){s=document.createElement('style');s.id='__nxlBox';(document.head||document.documentElement).appendChild(s)}" +
-      "s.textContent='$css'})()"
-    scoreView.evaluateJavascript(js) {
+    scoreView.evaluateJavascript(boxScript(boxCss(b))) {
       appliedBox = b
       lastProbe = null // measure again once the strip holds still in its new place
       shown = null
     }
   }
 
-  /** Finds the strip's box in a small drawing of the scoreboard page (every couple of seconds). */
-  private fun measureScore() {
+  private fun boxCss(b: Box): String {
+    val f = { v: Float -> String.format(Locale.US, "%.4f", v) }
+    return "html{transform-origin:0 0!important;" +
+      "transform:translate(${f(b.x)}vw,${f(b.y)}vh) scale(${f(b.scale)})!important;overflow:hidden!important}"
+  }
+
+  /** Puts the box style in (back) only when it is missing or different; answers "1" when it did. */
+  private fun boxScript(css: String) = "(()=>{let s=document.getElementById('__nxlBox');" +
+    "if(!s){s=document.createElement('style');s.id='__nxlBox';" +
+    "(document.head||document.documentElement).appendChild(s)}" +
+    "if(s.textContent==='$css')return '0';s.textContent='$css';return '1'})()"
+
+  /**
+   * Checks now and then that the page still has our box style (a page may rebuild its head), so
+   * the strip never drops back to its designed place for a moment.
+   */
+  private fun ensureBox() {
     val b = appliedBox ?: return
-    probe.eraseColor(Color.TRANSPARENT)
-    val c = Canvas(probe)
-    c.scale(PROBE_W.toFloat() / PX_W, PROBE_H.toFloat() / PX_H)
-    runCatching { scoreView.draw(c) }.onFailure { return }
-    probe.getPixels(probePixels, 0, PROBE_W, 0, 0, PROBE_W, PROBE_H)
-    var minX = PROBE_W
-    var minY = PROBE_H
+    if (b != box) return // applyBox is already on its way
+    scoreView.evaluateJavascript(boxScript(boxCss(b))) { r ->
+      if (r?.contains("1") == true) {
+        lastProbe = null
+        shown = null
+      }
+    }
+  }
+
+  /**
+   * Finds the strip's box in the scoreboard drawing just made for the video (every couple of
+   * seconds), looking at every other pixel.
+   */
+  private fun measureScore(bmp: Bitmap) {
+    val b = appliedBox ?: return
+    var minX = PX_W
+    var minY = PX_H
     var maxX = -1
     var maxY = -1
-    for (y in 0 until PROBE_H) {
-      val row = y * PROBE_W
-      for (x in 0 until PROBE_W) {
-        if ((probePixels[row + x] ushr 24) > 24) {
+    for (y in 0 until PX_H step PROBE_STEP) {
+      bmp.getPixels(probeRow, 0, PX_W, 0, y, PX_W, 1)
+      for (x in 0 until PX_W step PROBE_STEP) {
+        if ((probeRow[x] ushr 24) > 24) {
           if (x < minX) minX = x
           if (x > maxX) maxX = x
           if (y < minY) minY = y
@@ -326,10 +357,10 @@ class OverlayRenderer(
     // A strip pushed partly off the picture gives its visible part: still the right thing to grab.
     // Measured on the picture; turn it back into the strip's place inside the page.
     val found = if (maxX < 0) null else floatArrayOf(
-      (minX.toFloat() / PROBE_W - b.x / 100f) / b.scale,
-      (minY.toFloat() / PROBE_H - b.y / 100f) / b.scale,
-      (maxX - minX + 1).toFloat() / PROBE_W / b.scale,
-      (maxY - minY + 1).toFloat() / PROBE_H / b.scale,
+      (minX.toFloat() / PX_W - b.x / 100f) / b.scale,
+      (minY.toFloat() / PX_H - b.y / 100f) / b.scale,
+      (maxX - minX + PROBE_STEP).coerceAtMost(PX_W - minX).toFloat() / PX_W / b.scale,
+      (maxY - minY + PROBE_STEP).coerceAtMost(PX_H - minY).toFloat() / PX_H / b.scale,
     )
     // Report only a box seen twice in a row, so a strip still sliding in isn't taken as its place.
     val steady = same(found, lastProbe)
@@ -369,8 +400,7 @@ class OverlayRenderer(
     const val PX_H = 810
     const val CAPTURE_INTERVAL_MS = 250L
     const val MAX_SCALE = 3f
-    const val PROBE_W = 384
-    const val PROBE_H = 216
+    const val PROBE_STEP = 2
     const val PROBE_EVERY = 8 // captures, about every 2 seconds
     const val RELOAD_DELAY_MS = 10_000L
     const val EMPTY_LAYERS = """{"scoreboard":{"url":"","visible":false},"items":[]}"""

@@ -9,9 +9,19 @@ export interface Picture {
   saturation: number
   sharpness: number
   warmth: number
+  /** A colour effect on top (app 0.3.1+); missing means none. */
+  effect?: PictureEffect
 }
 
-export const NEUTRAL: Picture = { brightness: 0, contrast: 0, saturation: 0, sharpness: 0, warmth: 0 }
+export type PictureEffect = "none" | "bw" | "sepia"
+
+export const PICTURE_EFFECTS: { value: PictureEffect; label: string }[] = [
+  { value: "none", label: "None" },
+  { value: "bw", label: "Black & white" },
+  { value: "sepia", label: "Old photo" },
+]
+
+export const NEUTRAL: Picture = { brightness: 0, contrast: 0, saturation: 0, sharpness: 0, warmth: 0, effect: "none" }
 
 export const PICTURE_PRESETS: { id: string; label: string; hint: string; value: Picture }[] = [
   { id: 'natural', label: 'Natural', hint: 'Camera as it is', value: NEUTRAL },
@@ -22,7 +32,7 @@ export const PICTURE_PRESETS: { id: string; label: string; hint: string; value: 
   { id: 'cool', label: 'Cool', hint: 'Blue tone', value: { brightness: 0, contrast: 5, saturation: 0, sharpness: 0, warmth: -40 } },
 ]
 
-export const PICTURE_SLIDERS: { key: keyof Picture; label: string; min: number }[] = [
+export const PICTURE_SLIDERS: { key: Exclude<keyof Picture, 'effect'>; label: string; min: number }[] = [
   { key: 'brightness', label: 'Brightness', min: -100 },
   { key: 'contrast', label: 'Contrast', min: -100 },
   { key: 'saturation', label: 'Colour', min: -100 },
@@ -41,9 +51,11 @@ export function sanitizePicture(raw: unknown): Picture {
     saturation: clamp(o.saturation, -100),
     sharpness: clamp(o.sharpness, 0),
     warmth: clamp(o.warmth, -100),
+    effect: PICTURE_EFFECTS.some((e) => e.value === o.effect) ? (o.effect as PictureEffect) : "none",
   }
 }
 
+/** Same slider values (the effect is chosen on its own). */
 export function samePicture(a: Picture, b: Picture): boolean {
   return PICTURE_SLIDERS.every(({ key }) => a[key] === b[key])
 }
@@ -55,7 +67,8 @@ export function matchingPreset(p: Picture): string | null {
 
 /** Rough CSS stand-in for the browser preview only (the phone uses real GPU filters). */
 export function pictureCssFilter(p: Picture): string {
-  if (samePicture(p, NEUTRAL)) return 'none'
+  const effect = p.effect === "bw" ? "grayscale(1)" : p.effect === "sepia" ? "sepia(0.85)" : ""
+  if (samePicture(p, NEUTRAL)) return effect || "none"
   const parts = [
     `brightness(${1 + p.brightness / 400})`,
     `contrast(${1 + (p.contrast / 100) * 0.4})`,
@@ -63,6 +76,7 @@ export function pictureCssFilter(p: Picture): string {
   ]
   if (p.warmth > 0) parts.push(`sepia(${(p.warmth / 100) * 0.35})`)
   if (p.warmth < 0) parts.push(`hue-rotate(${(p.warmth / 100) * 12}deg)`)
+  if (effect) parts.push(effect)
   return parts.join(' ')
 }
 

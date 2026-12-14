@@ -73,10 +73,73 @@ export interface SavedScene {
   items: OverlayItem[]
 }
 
+/** The box of Facebook comments drawn on the video (comments come from the phone while live). */
+export interface CommentsBox {
+  visible: boolean
+  side: 'left' | 'right'
+  size: 's' | 'm' | 'l'
+}
+
+/** One comment as drawn in the box (public text from Facebook). */
+export interface ShownComment {
+  id: string
+  name: string
+  message: string
+}
+
+export const DEFAULT_COMMENTS: CommentsBox = { visible: false, side: 'left', size: 'm' }
+export const MAX_SHOWN_COMMENTS = 4
+const MAX_COMMENT_CHARS = 160
+
+/** Shown only in the preview while not live, so the box can be placed before going live. */
+export const SAMPLE_COMMENTS: ShownComment[] = [
+  { id: 's1', name: 'Ali', message: 'What a shot! 🔥' },
+  { id: 's2', name: 'Sara', message: 'Watching from Lahore, good luck to both teams' },
+]
+
 /** What the phone (and the browser preview) draws. */
 export interface ComposedScene {
   scoreboard: { url: string; visible: boolean } & ScoreboardBox
   items: OverlayItem[]
+  /** Missing before app 0.4.0 web builds. list is newest first. */
+  comments?: CommentsBox & { list: ShownComment[] }
+}
+
+export function sanitizeCommentsBox(raw: unknown): CommentsBox {
+  const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  return {
+    visible: o.visible === true,
+    side: o.side === 'right' ? 'right' : 'left',
+    size: o.size === 's' || o.size === 'l' ? o.size : 'm',
+  }
+}
+
+export function sanitizeComments(raw: unknown): ShownComment[] {
+  if (!Array.isArray(raw)) return []
+  const out: ShownComment[] = []
+  for (const c of raw) {
+    if (out.length >= MAX_SHOWN_COMMENTS) break
+    if (!c || typeof c !== 'object') continue
+    const o = c as Record<string, unknown>
+    const message = str(o.message, '').replace(/\s+/g, ' ').trim().slice(0, MAX_COMMENT_CHARS)
+    if (!message) continue
+    out.push({ id: str(o.id, '').slice(0, 80) || String(out.length), name: str(o.name, '').trim().slice(0, 60), message })
+  }
+  return out
+}
+
+const COMMENTS_KEY = 'nxl-comments-box'
+
+export function loadCommentsBox(): CommentsBox {
+  try {
+    return sanitizeCommentsBox(JSON.parse(localStorage.getItem(COMMENTS_KEY) ?? '{}'))
+  } catch {
+    return DEFAULT_COMMENTS
+  }
+}
+
+export function saveCommentsBox(b: CommentsBox): void {
+  localStorage.setItem(COMMENTS_KEY, JSON.stringify(b))
 }
 
 export const TEXT_COLORS = ['#ffffff', '#ffd54a', '#ff3b51', '#a897ff', '#3ccf7f', '#4cc2ff', '#0b0b0d'] as const
@@ -266,6 +329,14 @@ export function sanitizeScene(raw: unknown): ComposedScene {
   return {
     scoreboard: { url: okUrl, visible: !!okUrl && sb.visible === true, ...fitScoreboard(sb) },
     items: sanitizeItems(o.items),
+    ...(o.comments && typeof o.comments === 'object'
+      ? {
+          comments: {
+            ...sanitizeCommentsBox(o.comments),
+            list: sanitizeComments((o.comments as Record<string, unknown>).list),
+          },
+        }
+      : {}),
   }
 }
 
@@ -274,9 +345,14 @@ export function composeScene(
   scoreboardVisible: boolean,
   items: OverlayItem[],
   box: ScoreboardBox = DEFAULT_SB_BOX,
+  comments?: CommentsBox & { list: ShownComment[] },
 ): ComposedScene {
   const url = overlayUrl.trim()
-  return { scoreboard: { url, visible: !!url && scoreboardVisible, ...fitScoreboard(box) }, items }
+  return {
+    scoreboard: { url, visible: !!url && scoreboardVisible, ...fitScoreboard(box) },
+    items,
+    ...(comments ? { comments: { ...sanitizeCommentsBox(comments), list: sanitizeComments(comments.list) } } : {}),
+  }
 }
 
 const sameBox = (a: ScoreboardBox, b: ScoreboardBox) => a.x === b.x && a.y === b.y && a.scale === b.scale

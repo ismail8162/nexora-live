@@ -47,8 +47,28 @@ export interface NativeState {
   recordingSince?: number;
   /** Added in app 0.3.0. */
   cameraControls?: CameraControlsState;
-  /** Added in app 0.4.0: Facebook login and one-tap Go Live (no stream key). */
+  /** Added in app 0.3.2: Facebook login and one-tap Go Live (no stream key). */
   facebook?: FacebookState;
+  /** Added in app 0.3.1: what the video shows, the camera or the phone screen. */
+  videoSource?: "camera" | "screen";
+  /** Added in app 0.3.1: background music saved on the phone. */
+  music?: MusicState;
+}
+
+export interface MusicState {
+  tracks: { id: string; name: string }[];
+  /** The song playing now, "" when none. */
+  playingId: string;
+  /** 0-100. */
+  volume: number;
+  loop: boolean;
+}
+
+/** A comment on the Facebook live video (public text, newest first). */
+export interface FbComment {
+  id: string;
+  name: string;
+  message: string;
 }
 
 /** What the phone tells the page about the Facebook login. Tokens never reach the page. */
@@ -63,6 +83,12 @@ export interface FacebookState {
   starting: boolean;
   selectedId: string;
   targets: FacebookTarget[];
+  /** App 0.4.0+: a live video made with Facebook login is running. */
+  live?: boolean;
+  /** App 0.4.0+: latest comments on that live video, newest first. */
+  comments?: FbComment[];
+  /** App 0.4.0+: Facebook refused to give the comments (log in again to allow it). */
+  commentsDenied?: boolean;
 }
 
 export interface FacebookTarget {
@@ -121,7 +147,7 @@ export interface NexoraNative {
   startRecording?(): void;
   stopRecording?(): void;
 
-  // ---- Added in app 0.4.0 ----
+  // ---- Added in app 0.3.2 ----
   /** Opens Facebook login (Facebook app or browser). */
   fbConnect?(): void;
   /** Reloads the list of Pages. */
@@ -130,6 +156,19 @@ export interface NexoraNative {
   fbSelect?(id: string): void;
   /** Creates a live video on the chosen Page and starts streaming to it. */
   fbGoLive?(title: string, description: string): void;
+
+  // ---- Added in app 0.3.1 (screen cast and music) ----
+  /** Asks Android for screen-cast permission, then shows the phone screen instead of the camera. */
+  startScreenCast?(): void;
+  stopScreenCast?(): void;
+  /** Opens the phone file picker to add a song. */
+  pickMusic?(): void;
+  playMusic?(id: string): void;
+  stopMusic?(): void;
+  removeMusic?(id: string): void;
+  /** 0-100. */
+  setMusicVolume?(value: number): void;
+  setMusicLoop?(on: boolean): void;
 }
 
 /** Where a newer phone app can be downloaded. */
@@ -147,6 +186,11 @@ export function supportsStudio(native: NexoraNative | null): boolean {
     typeof native.setScene === "function" &&
     typeof native.setZoom === "function"
   );
+}
+
+/** True when the phone app can cast its screen and play background music (app 0.3.1+). */
+export function supportsMedia(native: NexoraNative | null): boolean {
+  return !!native && typeof native.startScreenCast === "function" && typeof native.pickMusic === "function";
 }
 
 /** True when the phone app can log in to Facebook and go live without a stream key. */

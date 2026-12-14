@@ -61,6 +61,25 @@ class FacebookConnect(
   private var liveId: String? = null
   private var liveToken = ""
 
+  /** A comment on the live video, for the comments box in the video. Public text from Facebook. */
+  data class Comment(val id: String, val name: String, val message: String)
+
+  /** Latest comments on our live video, newest first (empty when not live). */
+  var comments: List<Comment> = emptyList()
+    private set
+  /** Facebook refused to give the comments (missing permission); try again after logging in again. */
+  private var commentsDenied = false
+  private var commentsBusy = false
+  private val pollComments = Runnable { fetchComments() }
+
+  /** True while the scene shows the comments box: only then are comments fetched. */
+  var commentsWanted = false
+    set(v) {
+      if (field == v) return
+      field = v
+      scheduleComments(0)
+    }
+
   init {
     load()
   }
@@ -77,6 +96,14 @@ class FacebookConnect(
     .put("working", working)
     .put("starting", starting)
     .put("selectedId", selected()?.id ?: "")
+    .put("live", hasLive)
+    .put("commentsDenied", commentsDenied)
+    .put(
+      "comments",
+      JSONArray().apply {
+        comments.forEach { put(JSONObject().put("id", it.id).put("name", it.name).put("message", it.message)) }
+      },
+    )
     .put(
       "targets",
       JSONArray().apply {
@@ -259,7 +286,9 @@ class FacebookConnect(
           starting = false
           liveId = id
           liveToken = target.token
-          if (!startStream(server, key)) end()
+          comments = emptyList()
+          commentsDenied = false
+          if (!startStream(server, key)) end() else scheduleComments(COMMENTS_FIRST_MS)
           onChange()
         }
       } catch (e: GraphException) {
@@ -286,12 +315,77 @@ class FacebookConnect(
     val token = liveToken
     liveId = null
     liveToken = ""
+    main.removeCallbacks(pollComments)
+    if (comments.isNotEmpty()) {
+      comments = emptyList()
+      onChange()
+    }
     worker.execute {
       runCatching { graph("POST", id, token, mapOf("end_live_video" to "true")) }
     }
   }
 
+  // ------------------------------------------------------------------ comments
+
+  private fun scheduleComments(delayMs: Long) {
+    main.removeCallbacks(pollComments)
+    if (commentsWanted && liveId != null && !commentsDenied) main.postDelayed(pollComments, delayMs)
+  }
+
+  /** Reads the newest comments of our live video (every few seconds, only while the box is shown). */
+  private fun fetchComments() {
+    val id = liveId ?: return
+    if (commentsBusy) return
+    commentsBusy = true
+    val token = liveToken
+    worker.execute {
+      val result = runCatching {
+        graph(
+          "GET",
+          "$id/comments",
+          token,
+          mapOf(
+            "fields" to "id,message,from{name}",
+            "order" to "reverse_chronological",
+            "live_filter" to "no_filter",
+            "limit" to MAX_COMMENTS.toString(),
+          ),
+        )
+      }
+      main.post {
+        commentsBusy = false
+        if (liveId != id) return@post
+        result.onSuccess { json ->
+          val data = json.optJSONArray("data") ?: JSONArray()
+          val list = (0 until data.length()).mapNotNull { i ->
+            val c = data.optJSONObject(i) ?: return@mapNotNull null
+            val text = c.optString("message").replace(Regex("\\s+"), " ").trim().take(MAX_COMMENT_CHARS)
+            if (text.isEmpty()) return@mapNotNull null
+            val name = c.optJSONObject("from")?.optString("name").orEmpty().trim().take(60)
+            Comment(c.optString("id").take(80), name, text)
+          }
+          if (list != comments) {
+            comments = list
+            onChange()
+          }
+        }
+        result.onFailure { e ->
+          if (e is GraphException && e.code in DENIED_CODES) {
+            commentsDenied = true
+            onChange()
+            onToast(
+              "Facebook did not allow reading comments. Disconnect Facebook in Settings, connect again and allow every permission.",
+              true,
+            )
+          }
+        }
+        scheduleComments(COMMENTS_EVERY_MS)
+      }
+    }
+  }
+
   fun release() {
+    main.removeCallbacks(pollComments)
     end()
     worker.shutdown()
   }
@@ -363,6 +457,12 @@ class FacebookConnect(
 
   companion object {
     private const val GRAPH = "https://graph.facebook.com/v27.0"
+    private const val COMMENTS_FIRST_MS = 4_000L
+    private const val COMMENTS_EVERY_MS = 5_000L
+    private const val MAX_COMMENTS = 6
+    private const val MAX_COMMENT_CHARS = 160
+    /** Permission errors: no use asking again until the user logs in again. */
+    private val DENIED_CODES = setOf(10, 100, 190, 200)
 
     /** What we ask for at login; set in android/facebook.properties (fb.permissions) if needed. */
     private val PERMISSIONS: List<String> =

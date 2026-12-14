@@ -154,3 +154,47 @@ describe('first place of a scoreboard', () => {
     expect(fitScoreboard({ x: 0, y: 0, scale: 5 }).scale).toBe(3)
   })
 })
+
+describe('facebook comments box', () => {
+  it('keeps only clean comments, at most four, and drops empty text', () => {
+    const s = sanitizeScene({
+      comments: {
+        visible: true,
+        side: 'right',
+        size: 'huge',
+        list: [
+          { id: 'a', name: 'Ali', message: '  hello\n\nthere ' },
+          { id: 'b', name: 'X', message: '   ' },
+          'junk',
+          { id: 'c', name: 'C', message: 'x'.repeat(500) },
+          { id: 'd', message: 'no name' },
+          { id: 'e', name: 'E', message: 'e' },
+          { id: 'f', name: 'F', message: 'f' },
+        ],
+      },
+    })
+    expect(s.comments?.visible).toBe(true)
+    expect(s.comments?.side).toBe('right')
+    expect(s.comments?.size).toBe('m')
+    expect(s.comments?.list.map((c) => c.id)).toEqual(['a', 'c', 'd', 'e'])
+    expect(s.comments?.list[0].message).toBe('hello there')
+    expect(s.comments?.list[1].message.length).toBe(160)
+    expect(s.comments?.list[2].name).toBe('')
+  })
+
+  it('scenes without a comments box stay without one', () => {
+    expect(sanitizeScene({}).comments).toBeUndefined()
+    expect(composeScene('', false, []).comments).toBeUndefined()
+  })
+})
+
+describe('picture effects', () => {
+  it('accepts only known effects and adds them to the preview filter', () => {
+    expect(sanitizePicture({ effect: 'bw' }).effect).toBe('bw')
+    expect(sanitizePicture({ effect: 'neon' }).effect).toBe('none')
+    expect(pictureCssFilter({ ...NEUTRAL, effect: 'bw' })).toBe('grayscale(1)')
+    expect(pictureCssFilter({ ...NEUTRAL, brightness: 40, effect: 'sepia' })).toContain('sepia(0.85)')
+    // presets ignore the effect
+    expect(matchingPreset({ ...PICTURE_PRESETS[1].value, effect: 'sepia' })).toBe(PICTURE_PRESETS[1].id)
+  })
+})

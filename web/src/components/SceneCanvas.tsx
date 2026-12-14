@@ -2,6 +2,50 @@ import { useImageUrls } from '../lib/imageStore'
 import { textStyle } from '../lib/layout'
 import { CANVAS_H, CANVAS_W, type ComposedScene } from '../lib/scene'
 
+const COMMENT_LOOK = {
+  s: { w: 22, font: 24 },
+  m: { w: 28, font: 30 },
+  l: { w: 36, font: 38 },
+} as const
+
+/** Facebook comments, oldest at the top, newest at the bottom. Text only (React escapes it). */
+function CommentsBoxView({ c }: { c: NonNullable<ComposedScene['comments']> }) {
+  const look = COMMENT_LOOK[c.size]
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        top: '7%',
+        [c.side]: '2.5%',
+        width: `${look.w}%`,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: look.font * 0.35,
+        fontFamily: '"Inter Variable", system-ui, sans-serif',
+        fontSize: look.font,
+        lineHeight: 1.25,
+      }}
+    >
+      {[...c.list].reverse().map((m) => (
+        <div
+          key={m.id}
+          style={{
+            background: 'rgb(9 9 10 / 0.74)',
+            borderLeft: `${look.font * 0.18}px solid #8b74ff`,
+            borderRadius: look.font * 0.35,
+            padding: `${look.font * 0.3}px ${look.font * 0.5}px`,
+            color: '#ffffff',
+            overflowWrap: 'anywhere',
+          }}
+        >
+          {m.name && <span style={{ fontWeight: 800, color: '#c4b8ff', marginRight: '0.4em' }}>{m.name}</span>}
+          <span style={{ fontWeight: 500 }}>{m.message}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 /**
  * The overlay picture at 1920×1080: scoreboard page at the back, then logos, images and text.
  * Drawn by the phone (compositor.html, mixed into the video) and by the browser preview.
@@ -75,6 +119,7 @@ export function SceneCanvas({ scene }: { scene: ComposedScene }) {
           </div>
         ),
       )}
+      {scene.comments?.visible && scene.comments.list.length > 0 && <CommentsBoxView c={scene.comments} />}
     </div>
   )
 }

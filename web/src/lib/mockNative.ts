@@ -40,9 +40,23 @@ export function installMockIfRequested(): void {
       starting: false,
       selectedId: "",
       targets: [],
+      live: false,
+      comments: [],
+      commentsDenied: false,
     },
+    videoSource: "camera",
+    music: { tracks: [], playingId: "", volume: 40, loop: true },
   };
   let timer = 0;
+  let commentTimer = 0;
+  let songs = 0;
+  const FAKE_COMMENTS = [
+    ["Bilal", "Great bowling!"],
+    ["Ayesha", "Score please?"],
+    ["Hamza", "Six!!! 🔥"],
+    ["Zara", "Hello from Karachi"],
+    ["Usman", "Keep it up team"],
+  ];
 
   const emit = () =>
     window.nexoraEvent?.(JSON.stringify({ type: "state", state }));
@@ -72,7 +86,9 @@ export function installMockIfRequested(): void {
     },
     stopStream() {
       window.clearInterval(timer);
+      window.clearInterval(commentTimer);
       set({ status: "idle", liveSince: 0, bitrateKbps: 0 });
+      fb({ live: false, comments: [] });
     },
     switchCamera() {
       const front = state.camera === "back";
@@ -187,11 +203,45 @@ export function installMockIfRequested(): void {
       console.info("[mock] fbGoLive", title);
       fb({ starting: true });
       window.setTimeout(() => {
-        fb({ starting: false });
+        fb({ starting: false, live: true, comments: [] });
         mock.startStream("rtmps://live-api-s.facebook.com:443/rtmp");
+        let n = 0;
+        commentTimer = window.setInterval(() => {
+          const [name, message] = FAKE_COMMENTS[n % FAKE_COMMENTS.length];
+          n++;
+          fb({
+            comments: [
+              { id: "c" + n, name, message },
+              ...(state.facebook!.comments ?? []),
+            ].slice(0, 6),
+          });
+        }, 3000);
       }, 1000);
     },
   };
+
+  const music = (patch: Partial<NonNullable<NativeState["music"]>>) =>
+    set({ music: { ...state.music!, ...patch } });
+  Object.assign(mock, {
+    startScreenCast() {
+      set({ videoSource: "screen" });
+      toast("Screen cast is on. Go live, then open the app you want to show.");
+    },
+    stopScreenCast: () => set({ videoSource: "camera" }),
+    pickMusic() {
+      songs++;
+      music({ tracks: [...state.music!.tracks, { id: "t" + songs, name: "My song " + songs }] });
+    },
+    playMusic: (id: string) => music({ playingId: id }),
+    stopMusic: () => music({ playingId: "" }),
+    removeMusic: (id: string) =>
+      music({
+        tracks: state.music!.tracks.filter((t) => t.id !== id),
+        playingId: state.music!.playingId === id ? "" : state.music!.playingId,
+      }),
+    setMusicVolume: (v: number) => music({ volume: v }),
+    setMusicLoop: (on: boolean) => music({ loop: on }),
+  } satisfies Partial<NexoraNative>);
 
   window.NexoraNative = mock;
   document.documentElement.classList.add("native", "mock");

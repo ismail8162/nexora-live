@@ -10,7 +10,7 @@ val fbAppId: String = fbProps.getProperty("fb.appId", "").trim()
 val fbClientToken: String = fbProps.getProperty("fb.clientToken", "").trim()
 val fbPermissions: String = fbProps.getProperty(
   "fb.permissions",
-  "public_profile,pages_show_list,pages_read_engagement,pages_manage_posts",
+  "public_profile,pages_show_list,pages_read_engagement,pages_manage_posts,pages_read_user_content",
 ).trim()
 
 plugins {
@@ -25,8 +25,8 @@ android {
     applicationId = "com.nexora.live"
     minSdk = 24
     targetSdk = 35
-    versionCode = 7
-    versionName = "0.3.4"
+    versionCode = 8
+    versionName = "0.4.0"
 
     // The web app this shell loads. The JS bridge is only given to pages on these origins.
     buildConfigField("String", "WEB_URL", "\"https://nexora-live-app.web.app/\"")
