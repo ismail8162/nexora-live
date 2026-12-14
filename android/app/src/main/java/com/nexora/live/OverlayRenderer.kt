@@ -1,6 +1,7 @@
 package com.nexora.live
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -9,6 +10,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -82,6 +84,11 @@ class OverlayRenderer(
   var commentsVisible = false
     private set
   private var layerPageReady = false
+
+  private var scoreCap: DisplayCapture? = null
+  private var layerCap: DisplayCapture? = null
+  private var host: ViewGroup? = null
+  private val capChecked = BooleanArray(2)
 
   private val main = Handler(Looper.getMainLooper())
   private val tick = object : Runnable {
@@ -269,21 +276,84 @@ class OverlayRenderer(
     },
   )
 
+  /**
+   * Puts the two pages where they get drawn: each on its own virtual display (drawn like any page
+   * on screen), or, when this phone can't do that, into [parent] behind the camera view to be drawn
+   * with draw(Canvas) the old way.
+   */
+  fun attach(activity: Activity, parent: ViewGroup) {
+    host = parent
+    try {
+      scoreCap = DisplayCapture(activity, scoreView, "score", PX_W, PX_H)
+      layerCap = DisplayCapture(activity, layerView, "layers", PX_W, PX_H)
+    } catch (_: Exception) {
+      useDraw()
+    }
+  }
+
+  /** The old way: both views behind the camera surface, drawn with draw(Canvas). */
+  private fun useDraw() {
+    scoreCap?.release()
+    layerCap?.release()
+    scoreCap = null
+    layerCap = null
+    val parent = host ?: return
+    views.forEachIndexed { i, v ->
+      (v.parent as? ViewGroup)?.removeView(v)
+      v.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+      parent.addView(v, i, layoutParams())
+    }
+    shown = null
+  }
+
+  /** Takes the newest pictures from the virtual displays; false when it had to fall back to drawing. */
+  private fun pullDisplays(): Boolean {
+    val sc = scoreCap ?: return false
+    val lc = layerCap ?: return false
+    sc.pull()
+    lc.pull()
+    for ((cap, i) in listOf(sc to 0, lc to 1)) {
+      if (capChecked[i] || cap.frame == null) continue
+      capChecked[i] = true
+      // A phone that paints the display solid instead of see-through would hide the camera.
+      if (cap.opaqueCorners(PX_W)) {
+        useDraw()
+        return false
+      }
+    }
+    if (sc.silent(SILENT_MS) || lc.silent(SILENT_MS)) {
+      useDraw()
+      return false
+    }
+    return true
+  }
+
   private fun capture() {
     if (!visible()) return
+    val onDisplay = pullDisplays()
     val bmp = buffers[next]
     bmp.eraseColor(Color.TRANSPARENT)
     val canvas = Canvas(bmp)
-    if (scoreVisible && scoreReady && scoreView.width > 0) {
+    if (scoreVisible && scoreReady) {
       // The page places and sizes itself (applyBox), so it is drawn 1:1, and only once per capture:
       // a second, scaled draw (the old strip finder) made the strip jump up and down.
-      val drew = runCatching { scoreView.draw(canvas) }.isSuccess
+      val drew = if (onDisplay) {
+        scoreCap?.frame?.let { canvas.drawBitmap(it, 0f, 0f, null) } != null
+      } else {
+        scoreView.width > 0 && runCatching { scoreView.draw(canvas) }.isSuccess
+      }
       if (drew && probeTick++ % PROBE_EVERY == 0) {
         measureScore(bmp) // the bitmap holds only the scoreboard so far
         ensureBox()
       }
     }
-    if (layersVisible && layerPageReady && layerView.width > 0) runCatching { layerView.draw(canvas) }
+    if (layersVisible && layerPageReady) {
+      if (onDisplay) {
+        layerCap?.frame?.let { canvas.drawBitmap(it, 0f, 0f, null) }
+      } else if (layerView.width > 0) {
+        runCatching { layerView.draw(canvas) }
+      }
+    }
     val prev = shown
     if (prev != null && bmp.sameAs(prev)) return // nothing changed, skip the GPU upload
     filter.setImage(bmp)
@@ -393,6 +463,10 @@ class OverlayRenderer(
     main.removeCallbacks(tick)
     main.removeCallbacks(reloadScore)
     main.removeCallbacks(reloadLayers)
+    scoreCap?.release()
+    layerCap?.release()
+    scoreCap = null
+    layerCap = null
     views.forEach { it.destroy() }
   }
 
@@ -402,6 +476,8 @@ class OverlayRenderer(
     const val CAPTURE_INTERVAL_MS = 250L
     const val MAX_SCALE = 3f
     const val PROBE_STEP = 2
+    /** No picture at all from a virtual display after this long: use the old drawing instead. */
+    const val SILENT_MS = 8_000L
     const val PROBE_EVERY = 8 // captures, about every 2 seconds
     const val RELOAD_DELAY_MS = 10_000L
     const val EMPTY_LAYERS = """{"scoreboard":{"url":"","visible":false},"items":[]}"""

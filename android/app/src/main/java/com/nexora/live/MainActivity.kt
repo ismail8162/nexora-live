@@ -101,7 +101,7 @@ class MainActivity : Activity(), WebBridge.Host {
 
     val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
     // Order matters: overlay page first (hidden behind the camera surface), then camera, then UI.
-    overlay.views.forEach { root.addView(it, overlay.layoutParams()) }
+    overlay.attach(this, root)
     preview = SurfaceView(this)
     root.addView(preview, matchParent())
     ui = createUiWebView()
