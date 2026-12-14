@@ -1,8 +1,45 @@
 import { useSyncExternalStore } from 'react'
 import { currentScene, subscribeScene } from '../lib/compositorStore'
+import { CANVAS_H, CANVAS_W } from '../lib/scene'
 import { SceneCanvas } from './SceneCanvas'
 
+const subscribeSize = (onChange: () => void) => {
+  window.addEventListener('resize', onChange)
+  window.visualViewport?.addEventListener('resize', onChange)
+  return () => {
+    window.removeEventListener('resize', onChange)
+    window.visualViewport?.removeEventListener('resize', onChange)
+  }
+}
+
+/** How much the 1920×1080 canvas must shrink or grow to fill this page exactly. */
+const canvasScale = () => {
+  const w = window.visualViewport?.width ?? window.innerWidth
+  const h = window.visualViewport?.height ?? window.innerHeight
+  return Math.min(w / CANVAS_W, h / CANVAS_H) || 1
+}
+
+/**
+ * The overlay page the phone draws into the video. The phone's WebView may give the page any CSS
+ * width (it depends on the phone's screen density), so the canvas is scaled to fit instead of
+ * assuming 1920 CSS px. Inside, the scoreboard still lays out at a true 1920×1080, as designed.
+ */
 export function CompositorView() {
   const scene = useSyncExternalStore(subscribeScene, currentScene)
-  return <SceneCanvas scene={scene} />
+  const scale = useSyncExternalStore(subscribeSize, canvasScale)
+  return (
+    <div
+      style={{
+        position: 'fixed',
+        left: 0,
+        top: 0,
+        width: CANVAS_W,
+        height: CANVAS_H,
+        transform: `scale(${scale})`,
+        transformOrigin: '0 0',
+      }}
+    >
+      <SceneCanvas scene={scene} />
+    </div>
+  )
 }

@@ -30,10 +30,8 @@ export function SceneCanvas({ scene }: { scene: ComposedScene }) {
             pointerEvents: 'none',
             // Chrome paints a frame opaque (white or black) when its colour scheme differs from the
             // scoreboard page's. "light dark" follows the device setting, like the scoreboard does.
-            // (Browser preview only: the phone app loads the scoreboard on its own, not in a frame.)
             colorScheme: 'light dark',
           }}
-          allowTransparency
         />
       )}
       {visible.map((item) =>

@@ -362,7 +362,7 @@ class FacebookConnect(
   }
 
   companion object {
-    private const val GRAPH = "https://graph.facebook.com/v25.0"
+    private const val GRAPH = "https://graph.facebook.com/v27.0"
 
     /** What we ask for at login; set in android/facebook.properties (fb.permissions) if needed. */
     private val PERMISSIONS: List<String> =
