@@ -397,7 +397,7 @@ function SettingsForm({
             />
           </div>
           <p className="text-xs text-muted">
-            The overlay is mixed into the video, so viewers on Facebook see it
+            The overlay is mixed into the video, so your viewers see it
             too.
           </p>
         </section>

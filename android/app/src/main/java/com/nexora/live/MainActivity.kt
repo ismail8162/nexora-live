@@ -158,6 +158,7 @@ class MainActivity : Activity(), WebBridge.Host {
   }
 
   override fun onPause() {
+    scanWaiting = false
     // While live or recording, keep the overlay page running so the video keeps its scoreboard.
     if (!busy()) {
       overlay.pause()
@@ -653,12 +654,29 @@ class MainActivity : Activity(), WebBridge.Host {
       return
     }
     val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
+    // The scanner screen comes from Google Play services. The first time, the phone may still be
+    // downloading it and the request can stay silent, so say so if the screen has not opened.
+    scanWaiting = true
+    main.postDelayed({
+      if (scanWaiting) {
+        scanWaiting = false
+        pushToast("The QR scanner is still getting ready on this phone. Try again in a minute, or paste the overlay link.", true)
+      }
+    }, 15_000)
     GmsBarcodeScanning.getClient(this, options).startScan()
       .addOnSuccessListener { code ->
+        scanWaiting = false
         sendEvent(JSONObject().put("type", "qr").put("text", (code.rawValue ?: "").take(2000)))
       }
-      .addOnFailureListener { pushToast("Could not open the QR scanner. Paste the overlay link instead.", true) }
+      .addOnCanceledListener { scanWaiting = false }
+      .addOnFailureListener {
+        scanWaiting = false
+        pushToast("Could not open the QR scanner. Paste the overlay link instead.", true)
+      }
   }
+
+  /** True from a Scan QR tap until the scanner screen opens or answers. */
+  private var scanWaiting = false
 
   override fun markHighlight(label: String) {
     recorder.mark()
