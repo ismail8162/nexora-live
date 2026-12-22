@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { MessageSquareText, MonitorSmartphone, Music, Pause, Play, Plus, Trash2 } from 'lucide-react'
-import { supportsFacebook, supportsMedia, type NativeState, type NexoraNative } from '../lib/bridge'
+import { Clapperboard, MessageSquareText, MonitorSmartphone, Music, Pause, Play, Plus, Trash2 } from 'lucide-react'
+import { supportsFacebook, supportsHighlights, supportsMedia, type NativeState, type NexoraNative } from '../lib/bridge'
 import type { CommentsBox } from '../lib/scene'
 import { useThrottle } from '../lib/throttle'
 import { NeedsUpdate, Panel, Section, Slider } from './Panel'
@@ -13,9 +13,11 @@ export function ExtrasPanel({
   native,
   state,
   comments,
+  highlights,
   onComments,
   onOpenSettings,
 }: {
+  highlights: HighlightsSetting
   open: boolean
   onClose: () => void
   native: NexoraNative | null
@@ -30,6 +32,7 @@ export function ExtrasPanel({
       {native && !media && <NeedsUpdate what="Screen cast and music" />}
       <ScreenCast native={media ? native : null} state={state} browser={!native} />
       <MusicSection native={media ? native : null} state={state} browser={!native} />
+      <HighlightsSection native={native} state={state} h={highlights} onOpenSettings={onOpenSettings} />
       <CommentsSection
         native={native}
         state={state}
@@ -233,6 +236,45 @@ function CommentsSection({
             Open Settings
           </button>
         )}
+      </p>
+    </Section>
+  )
+}
+
+export interface HighlightsSetting {
+  on: boolean
+  /** The overlay is a NEXORA Scoreboard link (needed to know when wickets and boundaries happen). */
+  linked: boolean
+  /** Highlights marked in the recording running now. */
+  marks: number
+  onChange: (on: boolean) => void
+}
+
+/** Records while live and keeps a clip of every wicket, four, six, fifty and hundred. */
+function HighlightsSection({ native, state, h, onOpenSettings }: { native: NexoraNative | null; state: NativeState; h: HighlightsSetting; onOpenSettings: () => void }) {
+  const can = !native || supportsHighlights(native)
+  return (
+    <Section title="Auto highlights">
+      {native && !can && <NeedsUpdate what="Auto highlights" />}
+      <div className="flex items-center gap-3 rounded-xl bg-surface-2 px-3 py-2.5">
+        <Clapperboard size={18} className="shrink-0 text-fg-2" />
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm">Make highlights</span>
+          <span className="block text-xs text-muted">
+            {h.on && state.recording ? `Recording · ${h.marks} ${h.marks === 1 ? 'moment' : 'moments'} so far` : 'Records while you are live and keeps a clip of every wicket, four, six and fifty.'}
+          </span>
+        </span>
+        <Switch label="Make highlights" checked={h.on && can} onChange={(v) => can && h.onChange(v)} />
+      </div>
+      {h.on && !h.linked && (
+        <p className="text-xs text-warning">
+          Needs the NEXORA Scoreboard overlay link, so the app knows when a wicket or boundary happens.{' '}
+          <button type="button" className="font-medium underline" onClick={onOpenSettings}>Add it in Settings</button>
+        </p>
+      )}
+      <p className="text-xs text-muted">
+        When the live ends, one highlights video is saved to Gallery › Movies › NEXORA Live, next to the full recording.
+        Recording uses about 1 GB of phone storage per hour.
       </p>
     </Section>
   )

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Check,
   Eye,
@@ -8,6 +8,7 @@ import {
   LoaderCircle,
   Lock,
   LogOut,
+  QrCode,
   RefreshCw,
   Trash2,
   UserRound,
@@ -18,11 +19,15 @@ import {
   APP_RELEASES_URL,
   isActive,
   supportsFacebook,
+  supportsQr,
   supportsVideoConfig,
 } from "../lib/bridge";
 import {
-  FACEBOOK_SERVER_URL,
   FPS_OPTIONS,
+  PLATFORM_LABEL,
+  type Platform,
+  platformOf,
+  serverFor,
   HEIGHTS,
   MAX_TITLE,
   type LiveMode,
@@ -100,6 +105,8 @@ function SettingsForm({
   state: NativeState;
   busy: boolean;
 }) {
+  const [platform, setPlatform] = useState<Platform>(settings.platform);
+  const [keyFor, setKeyFor] = useState(settings.keyFor);
   const [liveMode, setLiveMode] = useState<LiveMode>(settings.liveMode);
   const [liveTitle, setLiveTitle] = useState(settings.liveTitle);
   const [serverUrl, setServerUrl] = useState(settings.serverUrl);
@@ -109,13 +116,29 @@ function SettingsForm({
   const [key, setKey] = useState("");
   const [showKey, setShowKey] = useState(false);
   const [tried, setTried] = useState(false);
+  const [qrError, setQrError] = useState("");
+
+  // a QR code scanned on the phone fills the overlay link
+  useEffect(() => {
+    const on = (e: Event) => {
+      const text = String((e as CustomEvent<string>).detail ?? "").trim();
+      if (validateOverlayUrl(text) || !text) return setQrError("That QR code is not an overlay link. Show the QR from NEXORA Scoreboard → Overlay Studio.");
+      setQrError("");
+      setOverlayUrl(text);
+      setOverlayVisible(true);
+    };
+    window.addEventListener("nexora-qr", on);
+    return () => window.removeEventListener("nexora-qr", on);
+  }, []);
 
   const streaming = isActive(state.status);
   // Facebook login can be chosen in a phone app that has it, and shown (not used) in a browser.
   const canChooseFacebook =
     !native || (supportsFacebook(native) && !!state.facebook?.available);
-  const useFacebook = canChooseFacebook && liveMode === "facebook";
-  const serverErr = useFacebook ? null : validateServerUrl(serverUrl);
+  const useFacebook = platform === "facebook" && canChooseFacebook && liveMode === "facebook";
+  const serverErr = useFacebook ? null : validateServerUrl(serverFor(platform, serverUrl));
+  // the phone keeps one stream key: say so when it was entered for another platform
+  const keyMismatch = !!state.hasSavedKey && !!keyFor && keyFor !== platform && !key;
   const overlayErr = validateOverlayUrl(overlayUrl);
   const keyErr = key ? validateStreamKey(key) : null;
 
@@ -123,7 +146,9 @@ function SettingsForm({
   const trySplit = (v: string) => {
     const split = splitCombinedUrl(v);
     if (!split) return false;
-    setServerUrl(split.serverUrl);
+    const p = platformOf(split.serverUrl);
+    setPlatform(p);
+    if (p === "custom") setServerUrl(split.serverUrl);
     if (native) setKey(split.key);
     return true;
   };
@@ -131,14 +156,18 @@ function SettingsForm({
   const save = () => {
     setTried(true);
     if (serverErr || overlayErr || keyErr) return;
+    let savedFor = keyFor;
     if (key && native) {
       native.saveStreamKey(key.trim());
       setKey("");
+      savedFor = platform;
     }
     onSave({
+      platform,
+      keyFor: savedFor,
       liveMode,
       liveTitle: liveTitle.trim().slice(0, MAX_TITLE),
-      serverUrl: serverUrl.trim() || FACEBOOK_SERVER_URL,
+      serverUrl: serverUrl.trim(),
       overlayUrl: overlayUrl.trim(),
       overlayVisible,
       quality,
@@ -163,9 +192,16 @@ function SettingsForm({
       <div className="flex-1 space-y-6 overflow-y-auto px-5 py-5">
         <section className="space-y-2">
           <h3 className="text-xs font-semibold tracking-wider text-muted uppercase">
-            Facebook
+            Where to go live
           </h3>
-          {canChooseFacebook && (
+          <Segmented
+            label="Where to go live"
+            disabled={streaming}
+            value={platform}
+            options={(["facebook", "youtube", "custom"] as const).map((p) => ({ value: p, label: PLATFORM_LABEL[p] }))}
+            onChange={(v) => setPlatform(v as Platform)}
+          />
+          {platform === "facebook" && canChooseFacebook && (
             <Segmented
               label="How to go live"
               disabled={streaming}
@@ -187,6 +223,7 @@ function SettingsForm({
             />
           ) : (
             <>
+              {platform === "custom" && (<>
               <label className="block text-sm font-medium" htmlFor="server">
                 Server URL
               </label>
@@ -209,15 +246,7 @@ function SettingsForm({
               {tried && serverErr && (
                 <p className="text-xs text-danger">{serverErr}</p>
               )}
-              {serverUrl.trim() !== FACEBOOK_SERVER_URL && !streaming && (
-                <button
-                  type="button"
-                  className="text-xs text-accent-text"
-                  onClick={() => setServerUrl(FACEBOOK_SERVER_URL)}
-                >
-                  Use Facebook default
-                </button>
-              )}
+              </>)}
 
               <label className="block pt-2 text-sm font-medium" htmlFor="key">
                 Stream key
@@ -238,7 +267,7 @@ function SettingsForm({
                       <button
                         type="button"
                         disabled={streaming}
-                        onClick={() => native.clearStreamKey()}
+                        onClick={() => { native.clearStreamKey(); setKeyFor(""); }}
                         className="flex items-center gap-1 text-xs text-danger disabled:opacity-40"
                       >
                         <Trash2 size={14} /> Remove
@@ -253,7 +282,11 @@ function SettingsForm({
                       placeholder={
                         state.hasSavedKey
                           ? "Paste a new key to replace"
-                          : "Paste the key from Facebook Live Producer"
+                          : platform === "youtube"
+                            ? "Paste the stream key from YouTube Studio"
+                            : platform === "facebook"
+                              ? "Paste the key from Facebook Live Producer"
+                              : "Paste the stream key"
                       }
                       value={key}
                       disabled={streaming}
@@ -276,6 +309,11 @@ function SettingsForm({
                   {tried && keyErr && (
                     <p className="text-xs text-danger">{keyErr}</p>
                   )}
+                  {keyMismatch && (
+                    <p className="text-xs text-warning">
+                      The key saved on this phone is for {PLATFORM_LABEL[keyFor as Platform]}. Paste your {PLATFORM_LABEL[platform]} stream key.
+                    </p>
+                  )}
                 </>
               )}
               {streaming && (
@@ -283,11 +321,21 @@ function SettingsForm({
                   Stop the stream to change the server or key.
                 </p>
               )}
-              <p className="text-xs text-muted">
-                Facebook: Live Producer → Streaming software → copy the stream
-                key. For a test, set privacy to “Only me”.
-              </p>
-              {native && !supportsFacebook(native) && (
+              {platform === "facebook" && (
+                <p className="text-xs text-muted">
+                  Facebook: Live Producer → Streaming software → copy the stream
+                  key. For a test, set privacy to “Only me”.
+                </p>
+              )}
+              {platform === "youtube" && (
+                <p className="text-xs text-muted">
+                  YouTube Studio → Create → Go live → Stream → copy the stream
+                  key. The first time, YouTube can take up to 24 hours to turn on
+                  live streaming for your channel. For a test, set visibility to
+                  “Private” or “Unlisted”.
+                </p>
+              )}
+              {platform === "facebook" && native && !supportsFacebook(native) && (
                 <p className="text-xs text-muted">
                   Going live with your Facebook login (no stream key) needs the
                   new NEXORA Live app.
@@ -325,6 +373,20 @@ function SettingsForm({
           />
           {tried && overlayErr && (
             <p className="text-xs text-danger">{overlayErr}</p>
+          )}
+          {supportsQr(native) && (
+            <button
+              type="button"
+              disabled={streaming || !!state.recording}
+              onClick={() => { setQrError(""); native!.scanQr!(); }}
+              className="flex items-center gap-1.5 text-sm font-medium text-accent-text disabled:opacity-40"
+            >
+              <QrCode size={16} /> Scan QR
+            </button>
+          )}
+          {qrError && <p className="text-xs text-danger">{qrError}</p>}
+          {supportsQr(native) && (streaming || !!state.recording) && (
+            <p className="text-xs text-muted">Stop the stream and recording to scan a QR code.</p>
           )}
           <div className="flex items-center justify-between pt-1">
             <span className="text-sm">Show overlay</span>

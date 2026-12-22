@@ -1,6 +1,26 @@
 /** Non-secret settings kept in the page's localStorage. The stream key is NEVER stored here. */
 
 export const FACEBOOK_SERVER_URL = "rtmps://live-api-s.facebook.com:443/rtmp/";
+/** YouTube's secure ingest (Stream URL in YouTube Studio is the rtmp:// form of the same server). */
+export const YOUTUBE_SERVER_URL = "rtmps://a.rtmps.youtube.com:443/live2/";
+
+/** Where the stream goes. custom: any RTMP(S) server, with its own URL. */
+export type Platform = "facebook" | "youtube" | "custom";
+export const PLATFORM_LABEL: Record<Platform, string> = { facebook: "Facebook", youtube: "YouTube", custom: "Other server" };
+
+/** The server URL used for a platform; only "custom" uses the URL typed in Settings. */
+export function serverFor(platform: Platform, customUrl: string): string {
+  if (platform === "youtube") return YOUTUBE_SERVER_URL;
+  if (platform === "facebook") return FACEBOOK_SERVER_URL;
+  return customUrl.trim();
+}
+
+/** Which platform a server URL belongs to (used to read settings saved by older versions). */
+export function platformOf(url: string): Platform {
+  if (/youtube\.com/i.test(url)) return "youtube";
+  if (!url.trim() || /facebook\.com/i.test(url)) return "facebook";
+  return "custom";
+}
 
 // ---------- video quality ----------
 
@@ -79,6 +99,14 @@ export type LiveMode = "facebook" | "key";
 export const MAX_TITLE = 250;
 
 export interface Settings {
+  /** Where to go live (added in 0.5.0; older settings are read from the server URL). */
+  platform: Platform;
+  /**
+   * The platform the stream key saved on the phone was entered for, "" when unknown.
+   * The phone keeps one key, so a Facebook key must not be sent to YouTube.
+   */
+  keyFor: Platform | "";
+  /** Facebook only: log in, or a stream key. */
   liveMode: LiveMode;
   /** Title of the Facebook live video (Facebook login mode only). */
   liveTitle: string;
@@ -89,6 +117,8 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
+  platform: "facebook",
+  keyFor: "",
   liveMode: "facebook",
   liveTitle: "",
   serverUrl: FACEBOOK_SERVER_URL,
@@ -104,7 +134,14 @@ export function loadSettings(): Settings {
     const raw = localStorage.getItem(KEY);
     if (!raw) return DEFAULT_SETTINGS;
     const s = JSON.parse(raw) as Partial<Settings>;
+    const platforms: Platform[] = ["facebook", "youtube", "custom"];
+    const platform = platforms.includes(s.platform as Platform)
+      ? (s.platform as Platform)
+      : platformOf(typeof s.serverUrl === "string" ? s.serverUrl : "");
     return {
+      platform,
+      // a key saved before 0.5.0 was entered for the server in use then
+      keyFor: platforms.includes(s.keyFor as Platform) ? (s.keyFor as Platform) : s.platform ? "" : platform,
       liveMode: s.liveMode === "key" ? "key" : "facebook",
       liveTitle:
         typeof s.liveTitle === "string" ? s.liveTitle.slice(0, MAX_TITLE) : "",
@@ -169,7 +206,7 @@ export function validateOverlayUrl(url: string): string | null {
 export function splitCombinedUrl(
   input: string,
 ): { serverUrl: string; key: string } | null {
-  const m = input.trim().match(/^(rtmps?:\/\/[^/]+(?::\d+)?\/rtmp\/)(\S+)$/i);
+  const m = input.trim().match(/^(rtmps?:\/\/[^/]+(?::\d+)?\/(?:rtmp|live2)\/)(\S+)$/i);
   if (!m) return null;
   return { serverUrl: m[1], key: m[2] };
 }

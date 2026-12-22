@@ -29,6 +29,9 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import org.json.JSONObject
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 
 /**
  * Thin shell: camera preview (SurfaceView) at the back, the NEXORA Live web app in a transparent
@@ -503,6 +506,7 @@ class MainActivity : Activity(), WebBridge.Host {
     .put("facebook", facebook.toJson())
     .put("recording", recorder.recording)
     .put("recordingSince", recorder.since)
+    .put("highlightMarks", recorder.markCount)
     .put("cameraControls", controls.toJson())
     .put(
       "picture",
@@ -641,6 +645,46 @@ class MainActivity : Activity(), WebBridge.Host {
   }
 
   override fun stopRecording() = recorder.stop()
+
+  /** Google's QR scanner (no camera permission of ours; Play services draws it). Not while live. */
+  override fun scanQr() {
+    if (busy()) {
+      pushToast("Stop the live stream and recording before scanning.", false)
+      return
+    }
+    val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
+    GmsBarcodeScanning.getClient(this, options).startScan()
+      .addOnSuccessListener { code ->
+        sendEvent(JSONObject().put("type", "qr").put("text", (code.rawValue ?: "").take(2000)))
+      }
+      .addOnFailureListener { pushToast("Could not open the QR scanner. Paste the overlay link instead.", true) }
+  }
+
+  override fun markHighlight(label: String) {
+    recorder.mark()
+  }
+
+  /** Plays the last [seconds] of the recording on the stream, then goes back to the camera. */
+  override fun playReplay(seconds: Int) {
+    if (controller.videoSourceName != "camera") {
+      pushToast(if (controller.videoSourceName == "replay") "A replay is already playing." else "Replays work with the camera, not the phone screen.", false)
+      return
+    }
+    if (!recorder.recording) {
+      pushToast("Replays need Record or Auto highlights to be on.", false)
+      return
+    }
+    pushToast("Getting the replay…", false)
+    recorder.replayClip(seconds.coerceIn(5, 30)) { clip ->
+      if (clip == null) {
+        pushToast("No replay yet. Try again in a few seconds.", true)
+      } else if (!controller.playReplay(clip) { pushState() }) {
+        pushToast("Could not play the replay.", true)
+      }
+    }
+  }
+
+  override fun stopReplay() = controller.endReplay()
 
   override fun startScreenCast() {
     if (screenOn || screenStarting) return

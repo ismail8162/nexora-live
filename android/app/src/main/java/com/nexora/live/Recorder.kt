@@ -29,17 +29,33 @@ class Recorder(
 ) {
   private val main = Handler(Looper.getMainLooper())
   private val io = Executors.newSingleThreadExecutor()
-  private var file: File? = null
+  /** One piece of the recording; a replay closes the piece being recorded so its end can be played. */
+  private class Segment(val file: File, val startMs: Long) { var endMs = 0L }
+
+  /** Finished pieces of the recording running now, oldest first. */
+  private val segments = mutableListOf<Segment>()
+  private var current: Segment? = null
+  private var baseName = ""
 
   @Volatile var recording = false; private set
   @Volatile var since = 0L; private set
+  /** Highlight marks of the recording running now (wall-clock ms). */
+  private val marks = mutableListOf<Long>()
+  val markCount: Int get() = synchronized(marks) { marks.size }
 
-  fun start(): Boolean {
-    if (recording || stream.isRecording) return true
-    val dir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir
-    dir.mkdirs()
-    val name = "NEXORA_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".mp4"
-    val f = File(dir, name)
+  /** Marks a highlight now. False when nothing is recording. */
+  fun mark(): Boolean {
+    if (!recording) return false
+    synchronized(marks) { marks += System.currentTimeMillis() }
+    onChange()
+    return true
+  }
+
+  private fun dir(): File =
+    (context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir).also { it.mkdirs() }
+
+  private fun beginSegment(): Boolean {
+    val f = File(dir(), "$baseName-part${segments.size + 1}.mp4")
     return try {
       stream.startRecord(f.absolutePath, listener = object : RecordController.Listener {
         override fun onStatusChange(status: RecordController.Status) {}
@@ -47,30 +63,108 @@ class Recorder(
           main.post { onToast("Recording error. The part recorded so far is kept.", true) }
         }
       })
-      file = f
-      recording = true
-      since = System.currentTimeMillis()
-      onChange()
+      current = Segment(f, System.currentTimeMillis())
       true
     } catch (_: Exception) {
-      onToast("Could not start recording.", true)
       false
+    }
+  }
+
+  private fun endSegment(): Segment? {
+    val s = current ?: return null
+    runCatching { stream.stopRecord() }
+    s.endMs = System.currentTimeMillis()
+    current = null
+    segments += s
+    return s
+  }
+
+  fun start(): Boolean {
+    if (recording || stream.isRecording) return true
+    baseName = "NEXORA_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+    segments.clear()
+    synchronized(marks) { marks.clear() }
+    if (!beginSegment()) {
+      onToast("Could not start recording.", true)
+      return false
+    }
+    recording = true
+    since = System.currentTimeMillis()
+    onChange()
+    return true
+  }
+
+  /**
+   * A clip of the last [seconds] for a replay. Closes the piece being recorded (so it can be read)
+   * and starts the next piece at once; the full recording is joined again when recording stops.
+   * [onReady] gets the clip on the main thread, or null when there is none.
+   */
+  fun replayClip(seconds: Int, onReady: (File?) -> Unit) {
+    if (!recording) return onReady(null)
+    val done = endSegment() ?: return onReady(null)
+    if (!beginSegment()) {
+      onToast("Recording could not go on after the replay; it is saved up to here.", true)
+      stop()
+      return onReady(null)
+    }
+    io.execute {
+      val dur = HighlightCutter.durationUs(done.file)
+      val out = File(dir(), "replay.mp4")
+      val pieces = if (dur <= 0) 0 else runCatching {
+        HighlightCutter.join(listOf(HighlightCutter.Part(done.file, listOf((dur - seconds * 1_000_000L).coerceAtLeast(0) to dur))), out)
+      }.getOrDefault(0)
+      main.post { onReady(if (pieces > 0) out else null) }
     }
   }
 
   fun stop() {
     if (!recording) return
-    runCatching { stream.stopRecord() }
+    endSegment()
     recording = false
     since = 0
     onChange()
-    val f = file ?: return
-    file = null
-    io.execute { publish(f) }
+    val parts = segments.toList()
+    segments.clear()
+    val cuts = synchronized(marks) { marks.toList().also { marks.clear() } }
+    val name = baseName
+    if (parts.isEmpty()) return
+    io.execute {
+      if (cuts.isNotEmpty()) makeHighlights(name, parts, cuts)
+      publishFull(name, parts)
+    }
+  }
+
+  /** One video of every marked moment, saved next to the full recording. */
+  private fun makeHighlights(name: String, parts: List<Segment>, cuts: List<Long>) {
+    main.post { onToast("Making highlights (${cuts.size} moments)…", false) }
+    val pieces = parts.mapNotNull { s ->
+      val inPart = cuts.filter { it in s.startMs..s.endMs }.map { it - s.startMs }
+      if (inPart.isEmpty()) null else HighlightCutter.Part(s.file, HighlightCutter.highlightWindows(inPart))
+    }
+    val out = File(dir(), name.replace("NEXORA_", "NEXORA_Highlights_") + ".mp4")
+    val clips = if (pieces.isEmpty()) 0 else runCatching { HighlightCutter.join(pieces, out) }.getOrDefault(0)
+    if (clips > 0) publish(out, "Highlights saved ($clips clips): Gallery › Movies › NEXORA Live")
+    else main.post { onToast("Could not make highlights from this recording.", true) }
+  }
+
+  /** The full recording as one file (pieces split by replays are joined back). */
+  private fun publishFull(name: String, parts: List<Segment>) {
+    val full = File(dir(), "$name.mp4")
+    if (parts.size == 1) {
+      if (!parts[0].file.renameTo(full)) return publish(parts[0].file)
+      return publish(full)
+    }
+    val joined = runCatching { HighlightCutter.join(parts.map { HighlightCutter.Part(it.file, null) }, full) }.getOrDefault(0)
+    if (joined > 0) {
+      parts.forEach { it.file.delete() }
+      publish(full)
+    } else {
+      parts.forEach { publish(it.file) } // could not join: keep every piece
+    }
   }
 
   /** Copies the finished file into the shared Movies folder so it shows in the Gallery. */
-  private fun publish(f: File) {
+  private fun publish(f: File, savedText: String = "Recording saved: Gallery › Movies › NEXORA Live") {
     if (!f.exists() || f.length() == 0L) {
       main.post { onToast("Recording was empty and was not saved.", true) }
       return
@@ -100,7 +194,7 @@ class Recorder(
       f.delete()
     }.isSuccess
     main.post {
-      if (ok) onToast("Recording saved: Gallery › Movies › NEXORA Live", false)
+      if (ok) onToast(savedText, false)
       else onToast("Could not move the recording to the Gallery. It is kept inside the app's folder.", true)
     }
   }

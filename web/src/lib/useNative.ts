@@ -21,6 +21,8 @@ export function useNative() {
       const ev = parseEvent(json)
       if (!ev) return
       if (ev.type === 'state') setState(ev.state)
+      // a scanned QR code goes to whoever asked for it (the Settings sheet)
+      else if (ev.type === 'qr') window.dispatchEvent(new CustomEvent('nexora-qr', { detail: ev.text }))
       else setToast({ id: Date.now(), text: ev.text, level: ev.level ?? 'info' })
     }
     return () => {

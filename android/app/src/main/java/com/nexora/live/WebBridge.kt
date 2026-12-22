@@ -48,6 +48,10 @@ class WebBridge(private val host: Host) {
     fun fbDisconnect()
     fun fbSelect(id: String)
     fun fbGoLive(title: String, description: String)
+    fun scanQr()
+    fun markHighlight(label: String)
+    fun playReplay(seconds: Int)
+    fun stopReplay()
   }
 
   @JavascriptInterface
@@ -148,6 +152,18 @@ class WebBridge(private val host: Host) {
 
   @JavascriptInterface
   fun fbGoLive(title: String, description: String) = guarded { host.fbGoLive(title, description) }
+
+  @JavascriptInterface
+  fun scanQr() = guarded { host.scanQr() }
+
+  @JavascriptInterface
+  fun markHighlight(label: String) = guarded { host.markHighlight(label) }
+
+  @JavascriptInterface
+  fun playReplay(seconds: Int) = guarded { host.playReplay(seconds) }
+
+  @JavascriptInterface
+  fun stopReplay() = guarded { host.stopReplay() }
 
   private fun guarded(block: () -> Unit) {
     if (!host.isTrustedPage()) return

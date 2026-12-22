@@ -50,9 +50,11 @@ export interface NativeState {
   /** Added in app 0.3.2: Facebook login and one-tap Go Live (no stream key). */
   facebook?: FacebookState;
   /** Added in app 0.3.1: what the video shows, the camera or the phone screen. */
-  videoSource?: "camera" | "screen";
+  videoSource?: "camera" | "screen" | "replay";
   /** Added in app 0.3.1: background music saved on the phone. */
   music?: MusicState;
+  /** Added in app 0.5.0: highlights marked in the recording running now. */
+  highlightMarks?: number;
 }
 
 export interface MusicState {
@@ -169,6 +171,16 @@ export interface NexoraNative {
   /** 0-100. */
   setMusicVolume?(value: number): void;
   setMusicLoop?(on: boolean): void;
+
+  // ---- Added in app 0.5.0 ----
+  /** Opens the phone's QR scanner; the text comes back as a {type:'qr'} event. */
+  scanQr?(): void;
+  /** Marks a highlight at this moment of the recording (kept as a clip when recording stops). */
+  markHighlight?(label: string): void;
+  /** Plays the last seconds of the recording on the stream, then the camera comes back. */
+  playReplay?(seconds: number): void;
+  /** Ends a replay early. */
+  stopReplay?(): void;
 }
 
 /** Where a newer phone app can be downloaded. */
@@ -198,8 +210,24 @@ export function supportsFacebook(native: NexoraNative | null): boolean {
   return !!native && typeof native.fbGoLive === "function";
 }
 
+/** True when the phone app can scan a QR code (app 0.5.0+). */
+export function supportsQr(native: NexoraNative | null): boolean {
+  return !!native && typeof native.scanQr === "function";
+}
+
+/** True when the phone app can play a replay on the stream (app 0.5.0+). */
+export function supportsReplay(native: NexoraNative | null): boolean {
+  return !!native && typeof native.playReplay === "function";
+}
+
+/** True when the phone app can cut highlight clips from its recording (app 0.5.0+). */
+export function supportsHighlights(native: NexoraNative | null): boolean {
+  return !!native && typeof native.markHighlight === "function" && typeof native.startRecording === "function";
+}
+
 export type NativeEvent =
   | { type: "state"; state: NativeState }
+  | { type: "qr"; text: string }
   | { type: "toast"; text: string; level?: "info" | "error" };
 
 declare global {
@@ -236,6 +264,7 @@ export function parseEvent(json: string): NativeEvent | null {
     if (ev?.type === "state")
       return { type: "state", state: { ...DEFAULT_STATE, ...ev.state } };
     if (ev?.type === "toast" && typeof ev.text === "string") return ev;
+    if (ev?.type === "qr" && typeof ev.text === "string") return { type: "qr", text: ev.text.slice(0, 2000) };
     return null;
   } catch {
     return null;

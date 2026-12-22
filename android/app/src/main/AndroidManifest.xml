@@ -41,6 +41,8 @@
     android:theme="@style/Theme.NexoraLive"
     android:usesCleartextTraffic="false"
     android:hardwareAccelerated="true">
+    <!-- Google QR scanner: download its module at install so Scan QR opens at once -->
+    <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="barcode_ui" />
 
     <activity
       android:name=".MainActivity"

@@ -25,8 +25,8 @@ android {
     applicationId = "com.nexora.live"
     minSdk = 24
     targetSdk = 35
-    versionCode = 10
-    versionName = "0.4.2"
+    versionCode = 11
+    versionName = "0.5.0"
 
     // The web app this shell loads. The JS bridge is only given to pages on these origins.
     buildConfigField("String", "WEB_URL", "\"https://nexora-live-app.web.app/\"")
@@ -68,4 +68,5 @@ kotlin {
 dependencies {
   implementation("com.github.pedroSG94.RootEncoder:library:2.8.2")
   implementation("com.facebook.android:facebook-login:19.0.1")
+  implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 }

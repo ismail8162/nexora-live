@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -9,6 +10,7 @@ import {
   Camera,
   Circle,
   Clapperboard,
+  History,
   Download,
   Layers,
   LoaderCircle,
@@ -55,6 +57,7 @@ import {
   saveCommentsBox,
   SAMPLE_COMMENTS,
   type CommentsBox,
+  type TextItem,
 } from "./lib/scene";
 import {
   effectiveQuality,
@@ -64,10 +67,14 @@ import {
   validateServerUrl,
   type Settings,
   type VideoQuality,
+  PLATFORM_LABEL,
+  serverFor,
 } from "./lib/settings";
 import { useThrottle } from "./lib/throttle";
 import { fetchLatestRelease, isNewer, type LatestRelease } from "./lib/update";
 import { useNative, useNow } from "./lib/useNative";
+import { MOMENT_LABEL, overlayToken, watchMoments } from "./lib/moments";
+import { supportsHighlights, supportsReplay } from "./lib/bridge";
 import { BrowserStage } from "./components/BrowserStage";
 import { CameraPanel } from "./components/CameraPanel";
 import { ExtrasPanel } from "./components/ExtrasPanel";
@@ -83,6 +90,12 @@ type PanelName = "camera" | "picture" | "layers" | "scenes" | "extras";
 /** In `npm run dev` with ?mock=1 the fake phone also shows the browser preview, for testing. */
 const isMock = () =>
   import.meta.env.DEV && document.documentElement.classList.contains("mock");
+
+/** Shown over the video while a replay plays. */
+const REPLAY_LABEL: TextItem = {
+  id: "nx-replay-label", kind: "text", name: "Replay", visible: true,
+  x: 3, y: 4, text: "REPLAY", size: 54, color: "#ffffff", bg: "live", bold: true,
+};
 
 export default function App() {
   const { native, state, toast, setToast } = useNative();
@@ -116,13 +129,19 @@ export default function App() {
   const commentsKey = JSON.stringify(
     fbComments ?? (active || recording ? [] : SAMPLE_COMMENTS),
   );
+  // while a replay plays, viewers see a REPLAY label at the top left
+  const replaying = state.videoSource === "replay";
+  const sceneItems = useMemo(
+    () => (replaying ? [...items, REPLAY_LABEL] : items),
+    [items, replaying],
+  );
   const scene = useMemo(
     () =>
-      composeScene(settings.overlayUrl, settings.overlayVisible, items, sbBox, {
+      composeScene(settings.overlayUrl, settings.overlayVisible, sceneItems, sbBox, {
         ...commentsBox,
         list: JSON.parse(commentsKey),
       }),
-    [settings.overlayUrl, settings.overlayVisible, items, sbBox, commentsBox, commentsKey],
+    [settings.overlayUrl, settings.overlayVisible, sceneItems, sbBox, commentsBox, commentsKey],
   );
 
   // Tell the phone what to draw over the video, at start and whenever it changes.
@@ -225,11 +244,41 @@ export default function App() {
     [setToast],
   );
 
+  // ---- Auto highlights: record while live and mark every wicket, boundary and milestone ----
+  const [autoHighlights, setAutoHighlights] = useState(() => localStorage.getItem("nxl-highlights") === "1");
+  const hlToken = overlayToken(settings.overlayUrl);
+  const hlOn = autoHighlights && supportsHighlights(native) && !!hlToken;
+  const autoRecFor = useRef(0); // liveSince of the stream we started recording for
+  useEffect(() => {
+    if (!hlOn || !native) return;
+    // once per live stream, so stopping the recording by hand is respected
+    if (state.status === "live" && !recording && state.liveSince && autoRecFor.current !== state.liveSince) {
+      autoRecFor.current = state.liveSince;
+      native.startRecording!();
+    }
+    if (!active && recording && autoRecFor.current) {
+      autoRecFor.current = 0;
+      native.stopRecording!();
+    }
+  }, [hlOn, native, state.status, state.liveSince, recording, active]);
+  useEffect(() => {
+    if (!hlOn || !recording || !hlToken) return;
+    return watchMoments(
+      hlToken,
+      (m) => {
+        native!.markHighlight!(`${MOMENT_LABEL[m.kind]} ${m.over}`);
+        say(`Highlight: ${MOMENT_LABEL[m.kind]} (${m.over})`);
+      },
+      (t) => say(t, "error"),
+    );
+  }, [hlOn, recording, hlToken, native, say]);
+
   const onGoLive = () => {
     if (!native) return setNeedApp(true);
     if (active) return setConfirmStop(true);
     const fb = state.facebook;
     if (
+      settings.platform === "facebook" &&
       settings.liveMode === "facebook" &&
       supportsFacebook(native) &&
       fb?.available
@@ -245,16 +294,22 @@ export default function App() {
       }
       return native.fbGoLive!(settings.liveTitle, "");
     }
-    const err = validateServerUrl(settings.serverUrl);
+    const server = serverFor(settings.platform, settings.serverUrl);
+    const err = validateServerUrl(server);
     if (err) {
       say(err, "error");
       return setSheetOpen(true);
     }
+    const where = PLATFORM_LABEL[settings.platform];
     if (!state.hasSavedKey) {
-      say("Add your Facebook stream key first.", "error");
+      say(`Add your ${where} stream key first.`, "error");
       return setSheetOpen(true);
     }
-    native.startStream(settings.serverUrl);
+    if (settings.keyFor && settings.keyFor !== settings.platform) {
+      say(`The saved key is for ${PLATFORM_LABEL[settings.keyFor]}. Add your ${where} stream key.`, "error");
+      return setSheetOpen(true);
+    }
+    native.startStream(server);
   };
 
   const onRecord = () => {
@@ -470,6 +525,20 @@ export default function App() {
             )}
           </RailButton>
 
+          {supportsReplay(native) && (
+            <RailButton
+              label={replaying ? "End replay" : "Replay last 12 seconds"}
+              active={replaying}
+              onClick={() => {
+                if (replaying) return native!.stopReplay?.();
+                if (!recording) return say("Turn on Record or Auto highlights first: replays come from the recording.", "error");
+                native!.playReplay!(12);
+              }}
+            >
+              <History size={20} />
+            </RailButton>
+          )}
+
           <GoLiveButton
             state={state}
             onClick={onGoLive}
@@ -538,6 +607,15 @@ export default function App() {
         native={native}
         state={state}
         comments={commentsBox}
+        highlights={{
+          on: autoHighlights,
+          linked: !!hlToken,
+          marks: state.highlightMarks ?? 0,
+          onChange: (v) => {
+            setAutoHighlights(v);
+            localStorage.setItem("nxl-highlights", v ? "1" : "0");
+          },
+        }}
         onComments={(b) => {
           setCommentsBox(b);
           saveCommentsBox(b);
@@ -617,7 +695,7 @@ export default function App() {
           </>
         }
       >
-        Viewers on Facebook will see the stream end.
+        Viewers will see the stream end.
       </Dialog>
 
       <Dialog

@@ -4,6 +4,8 @@ import {
   FACEBOOK_SERVER_URL,
   gbPerHour,
   loadSettings,
+  serverFor,
+  YOUTUBE_SERVER_URL,
   splitCombinedUrl,
   validateOverlayUrl,
   validateServerUrl,
@@ -120,5 +122,43 @@ describe('live mode (Facebook login or stream key)', () => {
     expect(supportsFacebook(null)).toBe(false)
     expect(supportsFacebook({} as NexoraNative)).toBe(false)
     expect(supportsFacebook({ fbGoLive: () => {} } as unknown as NexoraNative)).toBe(true)
+  })
+})
+
+describe('platform (Facebook, YouTube or another server)', () => {
+  const store = (raw: string | null) => vi.stubGlobal('localStorage', { getItem: () => raw, setItem: () => {} })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('reads older settings from the server URL, and the saved key belongs to that platform', () => {
+    store(JSON.stringify({ liveMode: 'key', serverUrl: FACEBOOK_SERVER_URL }))
+    expect(loadSettings()).toMatchObject({ platform: 'facebook', keyFor: 'facebook' })
+    store(JSON.stringify({ liveMode: 'key', serverUrl: 'rtmp://a.rtmp.youtube.com/live2' }))
+    expect(loadSettings()).toMatchObject({ platform: 'youtube', keyFor: 'youtube' })
+    store(JSON.stringify({ liveMode: 'key', serverUrl: 'rtmp://my.server/app' }))
+    expect(loadSettings()).toMatchObject({ platform: 'custom', keyFor: 'custom' })
+  })
+  it('keeps a saved platform and key owner', () => {
+    store(JSON.stringify({ platform: 'youtube', keyFor: 'facebook', serverUrl: '' }))
+    expect(loadSettings()).toMatchObject({ platform: 'youtube', keyFor: 'facebook' })
+  })
+  it('uses the fixed server for Facebook and YouTube, the typed one for another server', () => {
+    expect(serverFor('youtube', 'rtmp://x/y')).toBe(YOUTUBE_SERVER_URL)
+    expect(serverFor('facebook', 'rtmp://x/y')).toBe(FACEBOOK_SERVER_URL)
+    expect(serverFor('custom', ' rtmp://x/y ')).toBe('rtmp://x/y')
+    expect(validateServerUrl(YOUTUBE_SERVER_URL)).toBeNull()
+  })
+  it('splits a YouTube stream URL with the key on the end', () =>
+    expect(splitCombinedUrl('rtmp://a.rtmp.youtube.com/live2/abcd-efgh-ijkl-mnop')).toEqual({
+      serverUrl: 'rtmp://a.rtmp.youtube.com/live2/', key: 'abcd-efgh-ijkl-mnop',
+    }))
+})
+
+describe('overlay link of NEXORA Scoreboard (for highlights)', async () => {
+  const { overlayToken } = await import('./moments')
+  it('reads the token', () =>
+    expect(overlayToken('https://nexora-scoreboard.web.app/overlay/abcdefghijklmnopqrstuvwx12')).toBe('abcdefghijklmnopqrstuvwx12'))
+  it('ignores other links', () => {
+    expect(overlayToken('https://example.com/overlay/abcdefghijklmnopqrstuvwx12')).toBeNull()
+    expect(overlayToken('https://nexora-scoreboard.web.app/live/m1')).toBeNull()
   })
 })

@@ -11,7 +11,10 @@ batters and bowler change with every ball, and you can add your logo, text and v
 ## Features
 
 - **Facebook Live** with a stream key, or log in with Facebook and go live on your Page with one tap
-- **Live scoreboard overlay** from [NEXORA Scoreboard](https://nexora-scoreboard.web.app/), updated every ball
+- **YouTube Live** with your stream key, or any other RTMP / RTMPS server
+- **Live scoreboard overlay** from [NEXORA Scoreboard](https://nexora-scoreboard.web.app/), updated every ball; **scan its QR code** to add it
+- **Replay** the last 12 seconds on the live video with one tap
+- **Auto highlights**: one video of every wicket, four, six and fifty, made on the phone when the live ends
 - **Logos, images and text** on the video: move, resize, show or hide
 - **720p / 1080p, 30 / 60 FPS**, auto bitrate and auto reconnect on weak internet
 - **Facebook comments** shown on the video
@@ -23,8 +26,8 @@ batters and bowler change with every ball, and you can add your logo, text and v
 ## How to go live
 
 1. Download the APK from [Releases](https://github.com/ismail8162/nexora-live/releases/latest) on your Android phone and install it.
-2. Copy your overlay link from NEXORA Scoreboard and paste it in Settings.
-3. Add your Facebook stream key, or log in with Facebook, and tap **LIVE**.
+2. In NEXORA Scoreboard open Overlay Studio, tap the QR button of your overlay link, and in the app tap Settings → **Scan QR** (or paste the link).
+3. Choose Facebook or YouTube, add your stream key (or log in with Facebook), and tap **LIVE**.
 
 **Roman Urdu:** Mobile se Facebook par cricket match live karein, score board ke saath. APK install karein,
 scoreboard ka link lagayein aur LIVE dabayein.

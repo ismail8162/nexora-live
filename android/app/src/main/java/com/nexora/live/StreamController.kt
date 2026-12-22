@@ -1,5 +1,8 @@
 package com.nexora.live
 
+import java.io.File
+import com.pedro.encoder.input.sources.video.VideoFileSource
+import android.net.Uri
 import android.content.Context
 import android.media.projection.MediaProjection
 import android.os.Handler
@@ -148,6 +151,39 @@ class StreamController(
     } catch (_: Exception) {
       false
     }
+  }
+
+  /**
+   * Plays [clip] on the stream instead of the camera (a replay), then goes back to the camera
+   * that was in use and calls [onDone]. Only from the camera, and not while a replay plays.
+   */
+  fun playReplay(clip: File, onDone: () -> Unit): Boolean {
+    if (videoSourceName != "camera") return false
+    val wasFront = camera == "front"
+    return try {
+      val source = VideoFileSource(context, Uri.fromFile(clip), false) { _ ->
+        main.post {
+          endReplay(wasFront)
+          onDone()
+        }
+      }
+      stream.changeVideoSource(source)
+      videoSourceName = "replay"
+      onChange()
+      true
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  /** Back to the camera after a replay (also when it is stopped early). */
+  fun endReplay(front: Boolean = false) {
+    if (videoSourceName != "replay") return
+    runCatching { stream.changeVideoSource(Camera2Source(context)) }
+    videoSourceName = "camera"
+    camera = "back"
+    if (front) switchCamera()
+    onChange()
   }
 
   /** Back to the (back) camera after a screen cast. */
