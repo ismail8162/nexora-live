@@ -135,7 +135,31 @@ class MainActivity : Activity(), WebBridge.Host {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) wanted += Manifest.permission.POST_NOTIFICATIONS
     if (hasAvPermissions()) onPermissionsReady() else requestPermissions(wanted.toTypedArray(), REQ_PERMS)
 
-    ui.loadUrl(BuildConfig.WEB_URL)
+    ui.loadUrl(startUrl(intent))
+  }
+
+  /** "Go Live" in NEXORA Scoreboard: nexoralive://go?overlay=…&title=… (only a Scoreboard overlay is taken). */
+  private fun goLink(i: Intent?): Pair<String, String>? {
+    val d = i?.data ?: return null
+    if (d.scheme != "nexoralive" || d.host != "go") return null
+    val overlay = d.getQueryParameter("overlay") ?: return null
+    if (!overlay.startsWith("https://nexora-scoreboard.web.app/overlay/") || overlay.length > 2000) return null
+    return overlay to (d.getQueryParameter("title") ?: "").take(250)
+  }
+
+  private fun startUrl(i: Intent?): String {
+    val link = goLink(i) ?: return BuildConfig.WEB_URL
+    return Uri.parse(BuildConfig.WEB_URL).buildUpon()
+      .appendQueryParameter("overlay", link.first)
+      .appendQueryParameter("title", link.second)
+      .build().toString()
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    // already open (maybe live): hand the overlay to the page instead of reloading it
+    goLink(intent)?.let { sendEvent(JSONObject().put("type", "link").put("overlay", it.first).put("title", it.second)) }
   }
 
   override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

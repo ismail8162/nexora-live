@@ -72,8 +72,10 @@ import {
 } from "./lib/settings";
 import { useThrottle } from "./lib/throttle";
 import { fetchLatestRelease, isNewer, type LatestRelease } from "./lib/update";
+import { isScoreboardOverlay, takeStartLink, type GoLink } from "./lib/link";
+import { FEATURES } from "./lib/features";
 import { useNative, useNow } from "./lib/useNative";
-import { MOMENT_LABEL, overlayToken, watchMoments } from "./lib/moments";
+import { MOMENT_LABEL, overlayToken, watchMatchEnd, watchMoments } from "./lib/moments";
 import { supportsHighlights, supportsReplay } from "./lib/bridge";
 import { BrowserStage } from "./components/BrowserStage";
 import { CameraPanel } from "./components/CameraPanel";
@@ -158,7 +160,8 @@ export default function App() {
     70,
   );
   useEffect(() => {
-    if (studio) sendPicture(JSON.stringify(picture));
+    // an effect picked before effects were switched off is not applied
+    if (studio) sendPicture(JSON.stringify(FEATURES.pictureEffects ? picture : { ...picture, effect: "none" }));
   }, [studio, picture, sendPicture]);
 
   // Tell the shell which video quality to use (only between streams; the shell ignores repeats).
@@ -206,6 +209,24 @@ export default function App() {
     setSettings(s);
     saveSettings(s);
   };
+
+  // "Go Live" in NEXORA Scoreboard: the match's overlay (and its title) is filled in, ready to go live
+  useEffect(() => {
+    const apply = (l: GoLink) => {
+      if (!isScoreboardOverlay(l.overlay)) return;
+      setSettings((cur) => {
+        const s = { ...cur, overlayUrl: l.overlay, overlayVisible: true, liveTitle: l.title || cur.liveTitle };
+        saveSettings(s);
+        return s;
+      });
+      setToast({ id: Date.now(), text: "Scoreboard added. Choose where to go live, then tap LIVE.", level: "info" });
+    };
+    const first = takeStartLink();
+    if (first) apply(first);
+    const on = (e: Event) => apply((e as CustomEvent<GoLink>).detail);
+    window.addEventListener("nexora-link", on);
+    return () => window.removeEventListener("nexora-link", on);
+  }, [setToast]);
   const updateItems = useCallback((next: OverlayItem[]) => {
     setItems(next);
     saveItems(next);
@@ -272,6 +293,25 @@ export default function App() {
       (t) => say(t, "error"),
     );
   }, [hlOn, recording, hlToken, native, say]);
+
+  // ---- End the live when the scorer ends the match: a minute's countdown with "Keep live" ----
+  const [autoEnd, setAutoEnd] = useState(() => localStorage.getItem("nxl-autoend") !== "0");
+  const [endAt, setEndAt] = useState<number | null>(null);
+  const endTick = useNow(endAt != null);
+  useEffect(() => {
+    if (!autoEnd || !hlToken || !active) return;
+    return watchMatchEnd(hlToken, () => setEndAt(Date.now() + 60_000));
+  }, [autoEnd, hlToken, active]);
+  useEffect(() => {
+    if (endAt == null) return;
+    // eslint-disable-next-line react/set-state-in-effect -- the countdown ends here
+    if (!active) return setEndAt(null);
+    if (endTick >= endAt) {
+      setEndAt(null);
+      native?.stopStream();
+      say("The match is over, so the live stream ended.");
+    }
+  }, [endAt, endTick, active, native, say]);
 
   const onGoLive = () => {
     if (!native) return setNeedApp(true);
@@ -487,7 +527,7 @@ export default function App() {
               <Clapperboard size={19} />
             </DockButton>
             <DockButton
-              label="Extras: screen, music, comments"
+              label={FEATURES.music || FEATURES.screenCast ? "Extras: screen, music, comments" : "Extras: highlights, comments"}
               on={panel === "extras"}
               onClick={() => openPanel("extras")}
             >
@@ -607,6 +647,13 @@ export default function App() {
         native={native}
         state={state}
         comments={commentsBox}
+        autoEnd={{
+          on: autoEnd,
+          onChange: (v) => {
+            setAutoEnd(v);
+            localStorage.setItem("nxl-autoend", v ? "1" : "0");
+          },
+        }}
         highlights={{
           on: autoHighlights,
           linked: !!hlToken,
@@ -696,6 +743,31 @@ export default function App() {
         }
       >
         Viewers will see the stream end.
+      </Dialog>
+
+      <Dialog
+        open={endAt != null && active}
+        title="The match is over"
+        onClose={() => setEndAt(null)}
+        actions={
+          <>
+            <button type="button" className="btn btn-ghost" onClick={() => setEndAt(null)}>
+              Keep live
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger"
+              onClick={() => {
+                setEndAt(null);
+                native?.stopStream();
+              }}
+            >
+              End now
+            </button>
+          </>
+        }
+      >
+        The live stream ends in {Math.max(0, Math.ceil(((endAt ?? 0) - endTick) / 1000))} seconds.
       </Dialog>
 
       <Dialog

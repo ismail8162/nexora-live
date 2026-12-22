@@ -228,6 +228,7 @@ export function supportsHighlights(native: NexoraNative | null): boolean {
 export type NativeEvent =
   | { type: "state"; state: NativeState }
   | { type: "qr"; text: string }
+  | { type: "link"; overlay: string; title: string }
   | { type: "toast"; text: string; level?: "info" | "error" };
 
 declare global {
@@ -265,6 +266,9 @@ export function parseEvent(json: string): NativeEvent | null {
       return { type: "state", state: { ...DEFAULT_STATE, ...ev.state } };
     if (ev?.type === "toast" && typeof ev.text === "string") return ev;
     if (ev?.type === "qr" && typeof ev.text === "string") return { type: "qr", text: ev.text.slice(0, 2000) };
+    // "Go Live" in NEXORA Scoreboard opened the app with a match's overlay (see lib/link.ts)
+    if (ev?.type === "link" && typeof ev.overlay === "string")
+      return { type: "link", overlay: ev.overlay.slice(0, 2000), title: typeof ev.title === "string" ? ev.title.slice(0, 250) : "" };
     return null;
   } catch {
     return null;

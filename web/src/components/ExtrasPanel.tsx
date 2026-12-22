@@ -1,12 +1,13 @@
 import { useState } from 'react'
-import { Clapperboard, MessageSquareText, MonitorSmartphone, Music, Pause, Play, Plus, Trash2 } from 'lucide-react'
+import { Clapperboard, Flag, MessageSquareText, MonitorSmartphone, Music, Pause, Play, Plus, Trash2 } from 'lucide-react'
 import { supportsFacebook, supportsHighlights, supportsMedia, type NativeState, type NexoraNative } from '../lib/bridge'
 import type { CommentsBox } from '../lib/scene'
 import { useThrottle } from '../lib/throttle'
 import { NeedsUpdate, Panel, Section, Slider } from './Panel'
+import { FEATURES } from '../lib/features'
 import { Segmented, Switch } from './ui'
 
-/** Phase 3 extras: phone screen instead of the camera, background music, Facebook comments. */
+/** Extras: auto highlights, ending the live with the match, Facebook comments (screen and music are switched off in lib/features.ts). */
 export function ExtrasPanel({
   open,
   onClose,
@@ -14,10 +15,12 @@ export function ExtrasPanel({
   state,
   comments,
   highlights,
+  autoEnd,
   onComments,
   onOpenSettings,
 }: {
   highlights: HighlightsSetting
+  autoEnd: { on: boolean; onChange: (on: boolean) => void }
   open: boolean
   onClose: () => void
   native: NexoraNative | null
@@ -29,10 +32,22 @@ export function ExtrasPanel({
   const media = !!native && supportsMedia(native)
   return (
     <Panel open={open} title="Extras" onClose={onClose}>
-      {native && !media && <NeedsUpdate what="Screen cast and music" />}
-      <ScreenCast native={media ? native : null} state={state} browser={!native} />
-      <MusicSection native={media ? native : null} state={state} browser={!native} />
+      {native && !media && (FEATURES.screenCast || FEATURES.music) && <NeedsUpdate what="Screen cast and music" />}
+      {FEATURES.screenCast && <ScreenCast native={media ? native : null} state={state} browser={!native} />}
+      {FEATURES.music && <MusicSection native={media ? native : null} state={state} browser={!native} />}
       <HighlightsSection native={native} state={state} h={highlights} onOpenSettings={onOpenSettings} />
+      <Section title="When the match ends">
+        <div className="flex items-center gap-3 rounded-xl bg-surface-2 px-3 py-2.5">
+          <Flag size={18} className="shrink-0 text-fg-2" />
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm">End the live by itself</span>
+            <span className="block text-xs text-muted">
+              {highlights.linked ? 'One minute after the scorer ends the match, with a button to keep going.' : 'Needs the NEXORA Scoreboard overlay link.'}
+            </span>
+          </span>
+          <Switch label="End the live by itself" checked={autoEnd.on} onChange={autoEnd.onChange} />
+        </div>
+      </Section>
       <CommentsSection
         native={native}
         state={state}

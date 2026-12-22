@@ -21,8 +21,10 @@ export function overlayToken(url: string): string | null {
   return m ? m[1] : null;
 }
 
-/** Calls onMoment for each new moment (not for the ones before watching started). Returns stop(). */
-export function watchMoments(token: string, onMoment: (m: Moment) => void, onError: (text: string) => void): () => void {
+type MatchDoc = { status?: string; summary?: { lastMoment?: Moment } } | undefined;
+
+/** Follows the match behind an overlay link: onMatch gets the match on every change. Returns stop(). */
+function followMatch(token: string, onMatch: (m: MatchDoc) => void, onError: (text: string) => void, lost: string): () => void {
   let stop = () => {};
   let stopped = false;
   (async () => {
@@ -33,15 +35,30 @@ export function watchMoments(token: string, onMoment: (m: Moment) => void, onErr
     const matchId = link.exists() ? (link.data().matchId as string | undefined) : undefined;
     if (!matchId) return onError("This overlay link was not found. Copy it again from NEXORA Scoreboard.");
     if (stopped) return;
-    let last: string | null | undefined;
-    stop = fs.onSnapshot(fs.doc(db, "matches", matchId), (snap) => {
-      const m = snap.data()?.summary?.lastMoment as Moment | undefined;
-      const id = m?.id ?? null;
-      if (last !== undefined && id && id !== last && m) onMoment(m);
-      last = id;
-    }, () => onError("Lost the live score. Highlights continue when it comes back."));
-  })().catch(() => onError("Could not reach NEXORA Scoreboard for highlights."));
+    stop = fs.onSnapshot(fs.doc(db, "matches", matchId), (snap) => onMatch(snap.data() as MatchDoc), () => onError(lost));
+  })().catch(() => onError("Could not reach NEXORA Scoreboard."));
   return () => { stopped = true; stop(); };
+}
+
+/** Calls onMoment for each new moment (not for the ones before watching started). Returns stop(). */
+export function watchMoments(token: string, onMoment: (m: Moment) => void, onError: (text: string) => void): () => void {
+  let last: string | null | undefined;
+  return followMatch(token, (doc) => {
+    const m = doc?.summary?.lastMoment;
+    const id = m?.id ?? null;
+    if (last !== undefined && id && id !== last && m) onMoment(m);
+    last = id;
+  }, onError, "Lost the live score. Highlights continue when it comes back.");
+}
+
+/** Calls onEnd once when the match is completed or abandoned while watching (not if it already was). */
+export function watchMatchEnd(token: string, onEnd: () => void): () => void {
+  let was: boolean | undefined;
+  return followMatch(token, (doc) => {
+    const over = doc?.status === "completed" || doc?.status === "abandoned";
+    if (was === false && over) onEnd();
+    was = over;
+  }, () => {}, "");
 }
 
 export const MOMENT_LABEL: Record<MomentKind, string> = { wicket: "Wicket", four: "Four", six: "Six", fifty: "Fifty", hundred: "Hundred" };

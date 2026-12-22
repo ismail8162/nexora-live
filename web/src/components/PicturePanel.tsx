@@ -11,6 +11,7 @@ import {
   type Picture,
 } from '../lib/picture'
 import { Chip, NeedsUpdate, Panel, Section, Slider } from './Panel'
+import { FEATURES } from '../lib/features'
 
 export function PicturePanel({
   open,
@@ -52,7 +53,7 @@ export function PicturePanel({
         </div>
       </Section>
 
-      <Section title="Effect">
+      {FEATURES.pictureEffects && <Section title="Effect">
         {native && !supportsMedia(native) ? (
           <NeedsUpdate what="Effects" />
         ) : (
@@ -68,7 +69,7 @@ export function PicturePanel({
             ))}
           </div>
         )}
-      </Section>
+      </Section>}
 
       <Section
         title="Adjust"
