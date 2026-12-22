@@ -52,8 +52,8 @@ sites overwrite na hon.
 - Saved scenes, local recording, zoom, torch, focus, exposure
 
 ### Phase 3: Extra
-- Screen cast (MediaProjection)
-- Background music (sirf apni ya royalty-free), simple filters
+- Screen cast (MediaProjection) — abhi band (web/src/lib/features.ts)
+- Background music (sirf apni ya royalty-free), simple filters — music aur effects abhi band (features.ts); filters ka "Adjust" chalta hai
 - Facebook comments overlay (Facebook API, login aur app review lag sakta hai;
   shuru karne se pehle owner ko shartein batao)
 

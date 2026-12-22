@@ -12,7 +12,8 @@ batters and bowler change with every ball, and you can add your logo, text and v
 
 - **Facebook Live** with a stream key, or log in with Facebook and go live on your Page with one tap
 - **YouTube Live** with your stream key, or any other RTMP / RTMPS server
-- **Live scoreboard overlay** from [NEXORA Scoreboard](https://nexora-scoreboard.web.app/), updated every ball; **scan its QR code** to add it
+- **Live scoreboard overlay** from [NEXORA Scoreboard](https://nexora-scoreboard.web.app/), updated every ball: tap **Go live with NEXORA Live** there, or **scan its QR code**
+- **Ends with the match**: the live stops a minute after the scorer ends the match (switch in Extras)
 - **Replay** the last 12 seconds on the live video with one tap
 - **Auto highlights**: one video of every wicket, four, six and fifty, made on the phone when the live ends
 - **Logos, images and text** on the video: move, resize, show or hide
@@ -20,13 +21,14 @@ batters and bowler change with every ball, and you can add your logo, text and v
 - **Facebook comments** shown on the video
 - **Scenes**: save overlay layouts and switch with one tap
 - **Record to phone** while streaming, or on its own
-- **Screen share** instead of the camera, and **background music**
-- **Camera controls**: zoom, torch, tap to focus, exposure, stabilisation, picture looks and effects
+- **Camera controls**: zoom, torch, tap to focus, exposure, stabilisation, picture looks
+
+Switched off for now (kept in the code, `web/src/lib/features.ts`): screen share, background music, picture effects.
 
 ## How to go live
 
 1. Download the APK from [Releases](https://github.com/ismail8162/nexora-live/releases/latest) on your Android phone and install it.
-2. In NEXORA Scoreboard open Overlay Studio, tap the QR button of your overlay link, and in the app tap Settings → **Scan QR** (or paste the link).
+2. In NEXORA Scoreboard tap **Stream & share → Go live with NEXORA Live** on the same phone. On another phone tap the QR button there, and in the app tap Settings → **Scan QR** (or paste the link).
 3. Choose Facebook or YouTube, add your stream key (or log in with Facebook), and tap **LIVE**.
 
 **Roman Urdu:** Mobile se Facebook par cricket match live karein, score board ke saath. APK install karein,
