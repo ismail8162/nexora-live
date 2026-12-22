@@ -22,9 +22,9 @@ export const SCOREBOARD_ID = 'scoreboard'
 const SNAP = 1.2 // percent
 const EDGE = 2.5
 
-/** Pulls a position onto the edge margins or the centre line when it is close. */
-function snap(pos: number, size: number): number {
-  const targets = [0, 100 - size, EDGE, 100 - size - EDGE, (100 - size) / 2]
+/** Pulls a position onto the edge margins or the centre line (or an extra spot) when it is close. */
+function snap(pos: number, size: number, extra: number[] = []): number {
+  const targets = [...extra, 0, 100 - size, EDGE, 100 - size - EDGE, (100 - size) / 2]
   for (const t of targets) if (Math.abs(pos - t) < SNAP) return t
   return pos
 }
@@ -109,8 +109,10 @@ export function LayoutEditor({
       const st = d.strip
       const r = stripRect(b, st)
       if (d.mode === 'move') {
-        const x = snap(r.x + dx, r.w)
-        const y = snap(r.y + dy, r.h)
+        // the strip's own place (where its design puts it) pulls hardest, so it is easy to put back
+        const home = d.box.scale === scoreboardHome.scale ? stripRect(scoreboardHome, st) : null
+        const x = snap(r.x + dx, r.w, home ? [home.x] : [])
+        const y = snap(r.y + dy, r.h, home ? [home.y] : [])
         onScoreboard(fitScoreboard({ ...b, x: x - st.x * 100 * b.scale, y: y - st.y * 100 * b.scale }))
       } else {
         // the strip's top-left corner stays put

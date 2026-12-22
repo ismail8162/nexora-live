@@ -237,6 +237,7 @@ class MainActivity : Activity(), WebBridge.Host {
       }
     }
     controller.setPreviewSize(preview.width, preview.height)
+    if (::overlay.isInitialized) overlay.setOutputHeight(controller.quality.height)
     effects.rebuild()
     scheduleCameraReapply()
   }

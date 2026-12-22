@@ -59,6 +59,8 @@ class OverlayRenderer(
   private var scoreVisible = false
   private var scoreReady = false
   private var scoreError = false
+  /** Height of the video the overlay is mixed into; the scoreboard draws bigger for a smaller one. */
+  private var outputHeight = 720
   private var box = Box(0f, 0f, 1f)
 
   /**
@@ -118,6 +120,7 @@ class OverlayRenderer(
 
       override fun onPageFinished(view: WebView, url: String) {
         if (url == "about:blank") return
+        view.evaluateJavascript(outputScript()) {}
         view.evaluateJavascript(UNFIX_SCRIPT) {
           if (!scoreError) scoreReady = true
           appliedBox = null
@@ -228,6 +231,19 @@ class OverlayRenderer(
   }
 
   /** For web apps that only know the scoreboard link (before 0.3.0). */
+  /**
+   * Tells the scoreboard page how tall the stream is (720, 480, 360…), so its bar and big screens
+   * come out big enough to read in it. Pages that don't know this message just ignore it.
+   */
+  fun setOutputHeight(height: Int) {
+    if (height <= 0 || height == outputHeight) return
+    outputHeight = height
+    if (scoreReady) scoreView.evaluateJavascript(outputScript()) { shown = null }
+  }
+
+  private fun outputScript() =
+    "window.nexoraOutputHeight=$outputHeight;window.dispatchEvent(new Event('nexora-output'))"
+
   fun setScoreboardOnly(url: String, show: Boolean) {
     setScoreboard(url.trim(), show && url.trim().startsWith("http"))
     box = Box(0f, 0f, 1f)
