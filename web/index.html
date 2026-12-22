@@ -3,11 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#09090a" />
     <meta name="description" content="NEXORA Live studio: set up your Facebook live from an Android phone with a live cricket scoreboard, logos, text and scenes. Free app." />
     <title>NEXORA Live Studio – Facebook Live with Cricket Scoreboard</title>
-    <link rel="canonical" href="https://nexora-live-app.web.app/" />
+    <link rel="canonical" href="https://nexora-live-app.web.app/download/" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="NEXORA Live" />
     <meta property="og:title" content="NEXORA Live – Facebook Live with a cricket scoreboard, from your phone" />
@@ -19,6 +19,10 @@
     <script>
       // Inside the Android app the camera preview sits behind this page, so the page must be transparent.
       if (window.NexoraNative) document.documentElement.classList.add('native');
+      // The studio only works inside the Android app. Anyone who opens it in a browser (from
+      // Google search, a shared link) gets the app's page, where they can download it.
+      // Local development (npm run dev, ?mock=1) keeps the studio.
+      else if (!/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) location.replace('/download/');
     </script>
   </head>
   <body>
