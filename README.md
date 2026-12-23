@@ -4,7 +4,7 @@ Go live on Facebook from your Android phone, with a **live cricket scoreboard** 
 batters and bowler change with every ball, and you can add your logo, text and viewers' comments.
 
 **[⬇ Download the Android app (APK)](https://github.com/ismail8162/nexora-live/releases/latest)** ·
-**[Website](https://nexora-live-app.web.app/download/)** · Free · Android 7.0 or newer
+**[Website](https://nexora-live-app.web.app/download/)** · Free · Android 7.0 or newer · No watermark
 
 ![NEXORA Live: Facebook Live with a live cricket scoreboard](web/public/og.png)
 
@@ -38,8 +38,6 @@ Switched off for now (kept in the code, `web/src/lib/features.ts`): screen share
 scoreboard ka link lagayein aur LIVE dabayein.
 
 **اردو:** نیکسورا لائیو ایک مفت اینڈرائیڈ ایپ ہے جس سے آپ موبائل سے فیس بک پر کرکٹ میچ لائیو کر سکتے ہیں، اور ویڈیو پر لائیو اسکور بورڈ دکھا سکتے ہیں۔
-
-While NEXORA Scoreboard is used on its free trial, a small NEXORA name shows at the top right of the video.
 
 NEXORA Live is not made by or affiliated with Meta or Facebook.
 
