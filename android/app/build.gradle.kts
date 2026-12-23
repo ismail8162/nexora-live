@@ -25,8 +25,8 @@ android {
     applicationId = "com.nexora.live"
     minSdk = 24
     targetSdk = 35
-    versionCode = 14
-    versionName = "0.7.1"
+    versionCode = 15
+    versionName = "0.7.2"
 
     // The web app this shell loads. The JS bridge is only given to pages on these origins.
     buildConfigField("String", "WEB_URL", "\"https://nexora-live-app.web.app/\"")
@@ -45,8 +45,7 @@ android {
     release {
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      // Phase 1 test builds are signed with the debug key. A private release keystore comes later
-      // and must never be committed (see .gitignore).
+      // Not the final signature: build-release.ps1 signs the APK again with the app's own key.
       signingConfig = signingConfigs.getByName("debug")
     }
   }
