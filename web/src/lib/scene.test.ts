@@ -155,7 +155,7 @@ describe('first place of a scoreboard', () => {
   })
 })
 
-describe('facebook comments box', () => {
+describe('live chat box', () => {
   it('keeps only clean comments, at most four, and drops empty text', () => {
     const s = sanitizeScene({
       comments: {
@@ -174,8 +174,9 @@ describe('facebook comments box', () => {
       },
     })
     expect(s.comments?.visible).toBe(true)
-    expect(s.comments?.side).toBe('right')
-    expect(s.comments?.size).toBe('m')
+    // a box saved before 0.7.0 (only a side and a size) keeps its side
+    expect(s.comments?.x).toBeGreaterThan(60)
+    expect(s.comments?.scale).toBe(1)
     expect(s.comments?.list.map((c) => c.id)).toEqual(['a', 'c', 'd', 'e'])
     expect(s.comments?.list[0].message).toBe('hello there')
     expect(s.comments?.list[1].message.length).toBe(160)

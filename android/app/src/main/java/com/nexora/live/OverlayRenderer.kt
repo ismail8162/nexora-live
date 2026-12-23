@@ -6,6 +6,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -26,7 +29,7 @@ import java.util.Locale
  * the phone preview and in the Facebook stream.
  *
  * Two WebViews, neither with a JavaScript bridge, sit behind the camera SurfaceView (never seen
- * directly) and are drawn into one 1440x810 bitmap a few times a second; the bitmap goes to the
+ * directly) and are drawn into one 1440x810 bitmap (810x1440 for upright video) a few times a second; the bitmap goes to the
  * GL pipeline only when it changed:
  *  - the scoreboard page, loaded on its own at the top level, drawn first and placed by the
  *    scene's scoreboard box (x, y in percent of the picture, scale 0.3-3);
@@ -50,7 +53,14 @@ class OverlayRenderer(
   val views: List<WebView> get() = listOf(scoreView, layerView)
 
   private var filter = ImageFilterRender()
-  private val buffers = Array(2) { Bitmap.createBitmap(PX_W, PX_H, Bitmap.Config.ARGB_8888) }
+  /** The video is upright: the picture is then 810x1440, with the (always 16:9) scoreboard page across its width. */
+  private var portrait = false
+  private var outW = PX_W
+  private var outH = PX_H
+  private var buffers = newBuffers()
+  /** Upright only: the scoreboard page on its own, when it has to be drawn the old way (see useDraw). */
+  private var page: Bitmap? = null
+  private val smooth = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
   private val empty = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
   private var next = 0
   private var shown: Bitmap? = null
@@ -90,6 +100,7 @@ class OverlayRenderer(
   private var scoreCap: DisplayCapture? = null
   private var layerCap: DisplayCapture? = null
   private var host: ViewGroup? = null
+  private var activity: Activity? = null
   private val capChecked = BooleanArray(2)
 
   private val main = Handler(Looper.getMainLooper())
@@ -160,6 +171,36 @@ class OverlayRenderer(
     layerView.loadUrl(COMPOSITOR_URL)
   }
 
+  private fun newBuffers() = Array(2) { Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888) }
+
+  /** Upright or landscape video. Not while the video is running. */
+  fun setPortrait(p: Boolean) {
+    if (p == portrait) return
+    portrait = p
+    outW = if (p) PX_H else PX_W
+    outH = if (p) PX_W else PX_H
+    buffers = newBuffers()
+    next = 0
+    shown = null
+    if (!p) page = null
+    // the layers page is drawn at the size of the picture
+    val a = activity
+    if (a != null && layerCap != null) {
+      layerCap?.release()
+      layerCap = null
+      try {
+        layerCap = DisplayCapture(a, layerView, "layers", outW, outH)
+        capChecked[1] = false
+      } catch (_: Exception) {
+        useDraw()
+      }
+    } else if (layerView.parent != null) {
+      layerView.layoutParams = FrameLayout.LayoutParams(outW, outH)
+    }
+    applyBox()
+    composeLayers()
+  }
+
   private fun newWebView(context: Context) = WebView(context).apply {
     setBackgroundColor(Color.TRANSPARENT)
     // Software layer so draw(Canvas) can paint the page into our own bitmap.
@@ -180,7 +221,8 @@ class OverlayRenderer(
 
   private fun origin(uri: Uri): String = "${uri.scheme}://${uri.host}:${uri.port}"
 
-  fun layoutParams() = FrameLayout.LayoutParams(PX_W, PX_H)
+  private fun layoutParams(v: View) =
+    if (v === layerView) FrameLayout.LayoutParams(outW, outH) else FrameLayout.LayoutParams(PX_W, PX_H)
 
   /** A fresh GL filter for the chain (the chain is rebuilt when picture filters change). */
   fun newFilter(): ImageFilterRender {
@@ -206,7 +248,7 @@ class OverlayRenderer(
     )
     if (nextBox != box) {
       box = nextBox
-      applyBox()
+      if (portrait) shown = null else applyBox()
     }
 
     // The layer page draws only logos, images, text and the Facebook comments box.
@@ -216,13 +258,23 @@ class OverlayRenderer(
     val commentsShown = commentsVisible && (comments?.optJSONArray("list")?.length() ?: 0) > 0
     layersVisible = commentsShown ||
       (0 until items.length()).any { items.optJSONObject(it)?.optBoolean("visible") == true }
+    sceneItems = items
+    sceneComments = comments
+    composeLayers()
+    afterChange()
+  }
+
+  private var sceneItems = JSONArray()
+  private var sceneComments: JSONObject? = null
+
+  private fun composeLayers() {
     layersJson = JSONObject()
+      .put("portrait", portrait)
       .put("scoreboard", JSONObject().put("url", "").put("visible", false))
-      .put("items", items)
-      .apply { if (comments != null) put("comments", comments) }
+      .put("items", sceneItems)
+      .apply { sceneComments?.let { put("comments", it) } }
       .toString()
     pushLayers()
-    afterChange()
   }
 
   private fun JSONObject?.num(key: String, fallback: Double): Double {
@@ -230,7 +282,6 @@ class OverlayRenderer(
     return if (v.isFinite()) v else fallback
   }
 
-  /** For web apps that only know the scoreboard link (before 0.3.0). */
   /**
    * Tells the scoreboard page how tall the stream is (720, 480, 360…), so its bar and big screens
    * come out big enough to read in it. Pages that don't know this message just ignore it.
@@ -244,6 +295,7 @@ class OverlayRenderer(
   private fun outputScript() =
     "window.nexoraOutputHeight=$outputHeight;window.dispatchEvent(new Event('nexora-output'))"
 
+  /** For web apps that only know the scoreboard link (before 0.3.0). */
   fun setScoreboardOnly(url: String, show: Boolean) {
     setScoreboard(url.trim(), show && url.trim().startsWith("http"))
     box = Box(0f, 0f, 1f)
@@ -299,9 +351,10 @@ class OverlayRenderer(
    */
   fun attach(activity: Activity, parent: ViewGroup) {
     host = parent
+    this.activity = activity
     try {
       scoreCap = DisplayCapture(activity, scoreView, "score", PX_W, PX_H)
-      layerCap = DisplayCapture(activity, layerView, "layers", PX_W, PX_H)
+      layerCap = DisplayCapture(activity, layerView, "layers", outW, outH)
     } catch (_: Exception) {
       useDraw()
     }
@@ -317,7 +370,7 @@ class OverlayRenderer(
     views.forEachIndexed { i, v ->
       (v.parent as? ViewGroup)?.removeView(v)
       v.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-      parent.addView(v, i, layoutParams())
+      parent.addView(v, i, layoutParams(v))
     }
     shown = null
   }
@@ -332,7 +385,7 @@ class OverlayRenderer(
       if (capChecked[i] || cap.frame == null) continue
       capChecked[i] = true
       // A phone that paints the display solid instead of see-through would hide the camera.
-      if (cap.opaqueCorners(PX_W)) {
+      if (cap.opaqueCorners(if (i == 1) outW else PX_W)) {
         useDraw()
         return false
       }
@@ -353,13 +406,16 @@ class OverlayRenderer(
     if (scoreVisible && scoreReady) {
       // The page places and sizes itself (applyBox), so it is drawn 1:1, and only once per capture:
       // a second, scaled draw (the old strip finder) made the strip jump up and down.
-      val drew = if (onDisplay) {
+      val drew = if (portrait) {
+        drawPageUpright(canvas, onDisplay)
+      } else if (onDisplay) {
         scoreCap?.frame?.let { canvas.drawBitmap(it, 0f, 0f, null) } != null
       } else {
         scoreView.width > 0 && runCatching { scoreView.draw(canvas) }.isSuccess
       }
       if (drew && probeTick++ % PROBE_EVERY == 0) {
-        measureScore(bmp) // the bitmap holds only the scoreboard so far
+        // landscape: the bitmap holds only the scoreboard so far; upright: look at the page itself
+        (if (portrait) uprightPage(onDisplay) else bmp)?.let { measureScore(it) }
         ensureBox()
       }
     }
@@ -377,6 +433,28 @@ class OverlayRenderer(
     next = 1 - next // draw into the other buffer next time; the GL thread may still read this one
   }
 
+  /** Upright video: the untouched page, as last drawn. */
+  private fun uprightPage(onDisplay: Boolean): Bitmap? = if (onDisplay) scoreCap?.frame else page
+
+  /** Upright video: the 16:9 page goes across the picture's width (times the box's scale), as a picture. */
+  private fun drawPageUpright(canvas: Canvas, onDisplay: Boolean): Boolean {
+    if (!onDisplay) {
+      if (scoreView.width <= 0) return false
+      val p = page ?: Bitmap.createBitmap(PX_W, PX_H, Bitmap.Config.ARGB_8888).also { page = it }
+      p.eraseColor(Color.TRANSPARENT)
+      if (runCatching { scoreView.draw(Canvas(p)) }.isFailure) return false
+    }
+    val p = uprightPage(onDisplay) ?: return false
+    val left = box.x / 100f * outW
+    val top = box.y / 100f * outH
+    val w = outW * box.scale
+    canvas.drawBitmap(p, Rect(0, 0, PX_W, PX_H), RectF(left, top, left + w, top + w * PX_H / PX_W), smooth)
+    return true
+  }
+
+  /** The box the page itself is told to use; in upright video it stays put and [drawPageUpright] places it. */
+  private fun pageBox() = if (portrait) Box(0f, 0f, 1f) else box
+
   /**
    * Places and sizes the scoreboard inside its own page with a CSS transform on <html>. Chrome then
    * draws the strip at its real size, sharp even when enlarged; drawing the WebView through a
@@ -384,7 +462,7 @@ class OverlayRenderer(
    */
   private fun applyBox() {
     if (!scoreReady) return
-    val b = box
+    val b = pageBox()
     scoreView.evaluateJavascript(boxScript(boxCss(b))) {
       appliedBox = b
       lastProbe = null // measure again once the strip holds still in its new place
@@ -411,7 +489,7 @@ class OverlayRenderer(
    */
   private fun ensureBox() {
     val b = appliedBox ?: return
-    if (b != box) return // applyBox is already on its way
+    if (b != pageBox()) return // applyBox is already on its way
     scoreView.evaluateJavascript(boxScript(boxCss(b))) { r ->
       if (r?.contains("1") == true) {
         lastProbe = null

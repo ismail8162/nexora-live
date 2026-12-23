@@ -5,22 +5,22 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type Ref,
 } from "react";
 import {
   Camera,
+  ChevronRight,
   Circle,
-  Clapperboard,
-  History,
   Download,
+  History,
   Layers,
+  LayoutGrid,
   LoaderCircle,
   Mic,
   MicOff,
-  Palette,
-  PanelBottom,
-  Settings as SettingsIcon,
+  PencilLine,
+  Radio,
   Smartphone,
-  Sparkles,
   Square,
   SwitchCamera,
   X,
@@ -32,6 +32,7 @@ import {
   supportsStudio,
   supportsVideoConfig,
   type NativeState,
+  type ScorePadBox,
 } from "./lib/bridge";
 import { formatBitrate, formatDuration } from "./lib/format";
 import { pruneImages } from "./lib/imageStore";
@@ -41,7 +42,13 @@ import {
   loadItems,
   loadScenes,
   autoFitScoreboard,
+  canvasOf,
+  DEFAULT_COMMENTS,
   DEFAULT_SB_BOX,
+  DEFAULT_SB_BOX_V,
+  defaultBox,
+  forShape,
+  keepShape,
   loadFittedUrl,
   loadScoreboardBox,
   saveFittedUrl,
@@ -49,7 +56,6 @@ import {
   type ScoreboardBox,
   saveItems,
   saveScenes,
-  sceneMatches,
   usedImageIds,
   type OverlayItem,
   type SavedScene,
@@ -57,7 +63,9 @@ import {
   saveCommentsBox,
   SAMPLE_COMMENTS,
   type CommentsBox,
+  type ShownComment,
   type TextItem,
+  BRAND_ID,
 } from "./lib/scene";
 import {
   effectiveQuality,
@@ -72,22 +80,26 @@ import {
 } from "./lib/settings";
 import { useThrottle } from "./lib/throttle";
 import { fetchLatestRelease, isNewer, type LatestRelease } from "./lib/update";
-import { isScoreboardOverlay, takeStartLink, type GoLink } from "./lib/link";
+import { isScoreboardOverlay, scorePadUrl, takeStartLink, type GoLink } from "./lib/link";
+import { CHAT_SHOWN, mergeChat } from "./lib/chat";
+import { CHAT_ID, chatLayer, itemLayer, layerAt, SCOREBOARD_ID, scoreboardLayer, type Layer } from "./lib/layers";
+import { fitFrame, useScreen } from "./lib/useFrame";
 import { FEATURES } from "./lib/features";
 import { useNative, useNow } from "./lib/useNative";
-import { MOMENT_LABEL, overlayToken, watchMatchEnd, watchMoments } from "./lib/moments";
-import { supportsHighlights, supportsReplay } from "./lib/bridge";
+import { MOMENT_LABEL, overlayToken, watchMatchEnd, watchMoments, watchTrial } from "./lib/moments";
+import { supportsHighlights, supportsReplay, supportsScorePad, supportsShape, supportsYouTubeChat } from "./lib/bridge";
 import { BrowserStage } from "./components/BrowserStage";
 import { CameraPanel } from "./components/CameraPanel";
 import { ExtrasPanel } from "./components/ExtrasPanel";
-import { LayersPanel } from "./components/LayersPanel";
 import { LayoutEditor } from "./components/LayoutEditor";
-import { PicturePanel } from "./components/PicturePanel";
 import { ScenesPanel } from "./components/ScenesPanel";
 import { SettingsSheet } from "./components/SettingsSheet";
-import { Dialog, RailButton, ToastView, Wordmark } from "./components/ui";
+import { HOME, WidgetsPanel } from "./components/WidgetsPanel";
+import { Dialog, RailButton, ToastView } from "./components/ui";
 
-type PanelName = "camera" | "picture" | "layers" | "scenes" | "extras";
+type PanelName = "widgets" | "camera" | "scenes" | "more";
+
+const REPLAY_SECONDS = 12;
 
 /** In `npm run dev` with ?mock=1 the fake phone also shows the browser preview, for testing. */
 const isMock = () =>
@@ -96,8 +108,13 @@ const isMock = () =>
 /** Shown over the video while a replay plays. */
 const REPLAY_LABEL: TextItem = {
   id: "nx-replay-label", kind: "text", name: "Replay", visible: true,
-  x: 3, y: 4, text: "REPLAY", size: 54, color: "#ffffff", bg: "live", bold: true,
+  x: 43, y: 4, text: "REPLAY", size: 54, color: "#ffffff", bg: "live", bold: true,
 };
+/** Upright: under the NEXORA name, clear of the status at the top of the camera screen. */
+const REPLAY_LABEL_V: TextItem = { ...REPLAY_LABEL, x: 38, y: 11 };
+
+/** Free trial of NEXORA Scoreboard: the NEXORA name at the top right of the video (drawn by SceneCanvas). */
+const BRAND: TextItem = { ...REPLAY_LABEL, id: BRAND_ID, name: "NEXORA", x: 74, text: "NEXORA LIVE" };
 
 export default function App() {
   const { native, state, toast, setToast } = useNative();
@@ -107,12 +124,18 @@ export default function App() {
   const [picture, setPicture] = useState<Picture>(loadPicture);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [panel, setPanel] = useState<PanelName | null>(null);
-  const [sbBox, setSbBox] = useState<ScoreboardBox>(loadScoreboardBox);
+  /** what the Widgets panel shows: its list, or one widget */
+  const [widgetView, setWidgetView] = useState(HOME);
+  const [sbBox, setSbBox] = useState<ScoreboardBox>(() => loadScoreboardBox());
+  const [sbBoxV, setSbBoxV] = useState<ScoreboardBox>(() => loadScoreboardBox(true));
   const [commentsBox, setCommentsBox] = useState<CommentsBox>(loadCommentsBox);
-  // The layout editor is open while this is not null; "" means nothing picked yet.
+  // The id of what is being moved on the picture, or null.
   const [editing, setEditing] = useState<string | null>(null);
   const [confirmStop, setConfirmStop] = useState(false);
   const [needApp, setNeedApp] = useState(false);
+  const [askRecord, setAskRecord] = useState(false);
+  /** The match is over: the live ends at this time (see below). */
+  const [endAt, setEndAt] = useState<number | null>(null);
   const [focusRing, setFocusRing] = useState<{
     x: number;
     y: number;
@@ -125,25 +148,60 @@ export default function App() {
   const recording = !!state.recording;
   const now = useNow(live || recording);
 
-  // Comments in the video: the real ones while a Facebook-login live runs; two examples only while
-  // nothing is live or recording (so the box can be placed), never fake comments in a real video.
-  const fbComments = state.facebook?.live ? (state.facebook.comments ?? []) : null;
+  // Upright or landscape video: the phone says which; a browser follows its window. Apps before 0.7.0 film landscape only.
+  const screen = useScreen();
+  const upright = screen.h > screen.w; // the screen, for the buttons
+  const portrait =
+    state.video?.portrait ??
+    ((!native || isMock()) && (settings.shape === "auto" ? upright : settings.shape === "portrait"));
+  const canvas = canvasOf(portrait);
+  const frame = fitFrame(screen.w, screen.h, portrait);
+  const box = portrait ? sbBoxV : sbBox;
+
+  // Chat on the video: the real messages. Two examples only while nothing is live or recording
+  // (so the box can be placed), never fake messages in a real video.
+  const [chat, setChat] = useState<ShownComment[]>([]);
+  const fbComments = state.facebook?.live ? state.facebook.comments : undefined;
+  const ytComments = state.youtube?.messages;
+  useEffect(() => {
+    // eslint-disable-next-line react/set-state-in-effect -- the order depends on what was there before
+    setChat((prev) => mergeChat(prev, fbComments ?? [], ytComments ?? []));
+  }, [fbComments, ytComments]);
   const commentsKey = JSON.stringify(
-    fbComments ?? (active || recording ? [] : SAMPLE_COMMENTS),
+    chat.length || active || recording ? chat.slice(0, CHAT_SHOWN) : SAMPLE_COMMENTS,
   );
+  // The YouTube chat is read while live or recording, and while its settings are open (to see that it works).
+  const ytSource =
+    commentsBox.visible && (active || recording || (panel === "widgets" && widgetView === CHAT_ID)) ? settings.youtubeChat : "";
+  useEffect(() => {
+    if (supportsYouTubeChat(native)) native!.setYouTubeChat!(ytSource);
+  }, [native, ytSource]);
+  useEffect(() => {
+    if (supportsShape(native)) native!.setVideoShape!(settings.shape);
+  }, [native, settings.shape]);
+
   // while a replay plays, viewers see a REPLAY label at the top left
   const replaying = state.videoSource === "replay";
+  // the scoreboard is used on its free trial: the video carries the NEXORA name until a plan is bought
+  const [trialOf, setTrialOf] = useState("");
+  const linkToken = overlayToken(settings.overlayUrl);
+  useEffect(
+    () => (linkToken ? watchTrial(linkToken, (t) => setTrialOf(t ? linkToken : "")) : undefined),
+    [linkToken],
+  );
+  const branded = !!linkToken && trialOf === linkToken;
+  const shownItems = useMemo(() => items.map((i) => forShape(i, portrait)), [items, portrait]);
   const sceneItems = useMemo(
-    () => (replaying ? [...items, REPLAY_LABEL] : items),
-    [items, replaying],
+    () => [...(branded ? [BRAND] : []), ...shownItems, ...(replaying ? [portrait ? REPLAY_LABEL_V : REPLAY_LABEL] : [])],
+    [shownItems, replaying, branded, portrait],
   );
   const scene = useMemo(
     () =>
-      composeScene(settings.overlayUrl, settings.overlayVisible, sceneItems, sbBox, {
+      composeScene(settings.overlayUrl, settings.overlayVisible, sceneItems, box, {
         ...commentsBox,
         list: JSON.parse(commentsKey),
-      }),
-    [settings.overlayUrl, settings.overlayVisible, sceneItems, sbBox, commentsBox, commentsKey],
+      }, portrait),
+    [settings.overlayUrl, settings.overlayVisible, sceneItems, box, commentsBox, commentsKey, portrait],
   );
 
   // Tell the phone what to draw over the video, at start and whenever it changes.
@@ -209,17 +267,54 @@ export default function App() {
     setSettings(s);
     saveSettings(s);
   };
+  const patchSettings = (p: Partial<Settings>) => updateSettings({ ...settings, ...p });
+
+  // ---- Score buttons on this camera phone: only when chosen in Widgets > Scoreboard (off by default) ----
+  const [padOpen, setPadOpen] = useState(true);
+  const dock = useRef<HTMLElement>(null);
+  const rail = useRef<HTMLDivElement>(null);
+  const padUrl = settings.scoreHere && supportsScorePad(native) ? scorePadUrl(settings.scorerLink) : "";
+  // the buttons lie on top of this page, so they step aside while a panel or a question is open
+  const covered = sheetOpen || !!panel || editing !== null || confirmStop || needApp || askRecord || (endAt != null && active);
+  const padVisible = !!padUrl && padOpen && !covered;
+  useEffect(() => {
+    if (!supportsScorePad(native)) return;
+    const send = () =>
+      native!.setScorePad!(padUrl ? JSON.stringify({
+        url: padUrl,
+        visible: padVisible,
+        ...(upright
+          ? { left: 0, right: 0, bottom: Math.ceil(window.innerHeight - (rail.current?.getBoundingClientRect().top ?? window.innerHeight - 160) + 6) }
+          : {
+              left: Math.ceil((dock.current?.getBoundingClientRect().right ?? 84) + 6),
+              right: Math.ceil(window.innerWidth - (rail.current?.getBoundingClientRect().left ?? window.innerWidth - 90) + 6),
+              bottom: 0,
+            }),
+      } satisfies ScorePadBox) : "");
+    send();
+    window.addEventListener("resize", send);
+    return () => window.removeEventListener("resize", send);
+  }, [native, padUrl, padVisible, upright]);
+  useEffect(() => {
+    const on = (e: Event) => setPadOpen((e as CustomEvent<boolean>).detail);
+    window.addEventListener("nexora-pad", on);
+    return () => window.removeEventListener("nexora-pad", on);
+  }, []);
 
   // "Go Live" in NEXORA Scoreboard: the match's overlay (and its title) is filled in, ready to go live
   useEffect(() => {
     const apply = (l: GoLink) => {
       if (!isScoreboardOverlay(l.overlay)) return;
       setSettings((cur) => {
-        const s = { ...cur, overlayUrl: l.overlay, overlayVisible: true, liveTitle: l.title || cur.liveTitle };
+        const s = { ...cur, overlayUrl: l.overlay, overlayVisible: true, liveTitle: l.title || cur.liveTitle,
+          // chosen in NEXORA Scoreboard for this match: score on another phone (nothing on this screen), or here
+          scoreHere: !!l.score, scorerLink: l.score ?? "" };
         saveSettings(s);
         return s;
       });
-      setToast({ id: Date.now(), text: "Scoreboard added. Choose where to go live, then tap LIVE.", level: "info" });
+      setPadOpen(true);
+      setPanel(null);
+      setToast({ id: Date.now(), text: "Scoreboard added. Tap it on the picture to move or resize it.", level: "info" });
     };
     const first = takeStartLink();
     if (first) apply(first);
@@ -231,15 +326,22 @@ export default function App() {
     setItems(next);
     saveItems(next);
   }, []);
-  const updateSbBox = (b: ScoreboardBox) => {
-    setSbBox(b);
-    saveScoreboardBox(b);
+  /** Changes made while the video is upright keep the landscape places as they are. */
+  const updateShown = (next: OverlayItem[]) =>
+    updateItems(next.map((n) => keepShape(items.find((i) => i.id === n.id), n, portrait)));
+  const updateSbBox = (b: ScoreboardBox, v = portrait) => {
+    (v ? setSbBoxV : setSbBox)(b);
+    saveScoreboardBox(b, v);
+  };
+  const updateChat = (c: CommentsBox) => {
+    setCommentsBox(c);
+    saveCommentsBox(c);
   };
   // Where the strip is inside the scoreboard page, once the app has measured this link.
   const bounds = state.scoreboardBounds;
   const strip = bounds && (!bounds.url || bounds.url === settings.overlayUrl) ? bounds : null;
   // "Reset" puts the scoreboard back here: its designed size and place (smaller only if too big).
-  const sbHome = strip ? autoFitScoreboard(strip) : DEFAULT_SB_BOX;
+  const sbHome = strip ? autoFitScoreboard(strip, canvas) : defaultBox(canvas);
   // A new scoreboard link starts at its own designed size and place, not where the last one was
   // moved to (the app may not be able to measure a strip that was pushed off the picture).
   useEffect(() => {
@@ -249,6 +351,8 @@ export default function App() {
     // eslint-disable-next-line react/set-state-in-effect -- the link can change from many places
     setSbBox(DEFAULT_SB_BOX);
     saveScoreboardBox(DEFAULT_SB_BOX);
+    setSbBoxV(DEFAULT_SB_BOX_V);
+    saveScoreboardBox(DEFAULT_SB_BOX_V, true);
   }, [settings.overlayUrl]);
   const updateScenes = (next: SavedScene[]) => {
     setScenes(next);
@@ -267,7 +371,7 @@ export default function App() {
 
   // ---- Auto highlights: record while live and mark every wicket, boundary and milestone ----
   const [autoHighlights, setAutoHighlights] = useState(() => localStorage.getItem("nxl-highlights") === "1");
-  const hlToken = overlayToken(settings.overlayUrl);
+  const hlToken = linkToken;
   const hlOn = autoHighlights && supportsHighlights(native) && !!hlToken;
   const autoRecFor = useRef(0); // liveSince of the stream we started recording for
   useEffect(() => {
@@ -296,7 +400,6 @@ export default function App() {
 
   // ---- End the live when the scorer ends the match: a minute's countdown with "Keep live" ----
   const [autoEnd, setAutoEnd] = useState(() => localStorage.getItem("nxl-autoend") !== "0");
-  const [endAt, setEndAt] = useState<number | null>(null);
   const endTick = useNow(endAt != null);
   useEffect(() => {
     if (!autoEnd || !hlToken || !active) return;
@@ -363,48 +466,95 @@ export default function App() {
     else native.startRecording!();
   };
 
-  const toggleScoreboard = () => {
-    if (!settings.overlayUrl) {
-      say("Add the scoreboard overlay link in settings.");
-      return setSheetOpen(true);
-    }
-    updateSettings({ ...settings, overlayVisible: !settings.overlayVisible });
-  };
-
   const applyScene = (s: SavedScene) => {
     updateItems(s.items);
-    if (s.scoreboardBox) updateSbBox(s.scoreboardBox);
-    if (s.scoreboardVisible !== settings.overlayVisible)
-      updateSettings({ ...settings, overlayVisible: s.scoreboardVisible });
+    if (s.scoreboardBox) updateSbBox(s.scoreboardBox, false);
+    if (s.scoreboardBoxV) updateSbBox(s.scoreboardBoxV, true);
+    if (s.scoreboardVisible !== settings.overlayVisible) patchSettings({ overlayVisible: s.scoreboardVisible });
   };
 
-  const openPanel = (p: PanelName) => setPanel(panel === p ? null : p);
+  // ---- What can be moved with a finger, from the back of the picture to the front ----
+  const canMove = !native || studio;
+  const layers: Layer[] = [];
+  if (canMove && scene.scoreboard.visible)
+    layers.push(scoreboardLayer(box, strip, sbHome, canvas, updateSbBox, () => patchSettings({ overlayVisible: false })));
+  if (canMove)
+    for (const i of shownItems)
+      if (i.visible)
+        layers.push(itemLayer(i, canvas,
+          (n) => updateShown(shownItems.map((x) => (x.id === n.id ? n : x))),
+          () => updateItems(items.filter((x) => x.id !== i.id))));
+  if (canMove && commentsBox.visible)
+    layers.push(chatLayer(portrait ? commentsBox.v : commentsBox, portrait ? DEFAULT_COMMENTS.v : DEFAULT_COMMENTS, canvas,
+      (p) => updateChat(portrait ? { ...commentsBox, v: p } : { ...commentsBox, ...p }),
+      () => updateChat({ ...commentsBox, visible: false })));
 
-  const tapToFocus = (e: React.MouseEvent) => {
+  const openPanel = (p: PanelName) => setPanel(panel === p ? null : p);
+  const openWidgets = (view: string) => {
+    setWidgetView(view);
+    setPanel("widgets");
+  };
+  const openSettings = () => {
+    setPanel(null);
+    setSheetOpen(true);
+  };
+
+  /** A tap on something drawn on the picture picks it up; anywhere else it focuses the camera. */
+  const tapPicture = (e: React.MouseEvent) => {
+    const at = layerAt(
+      layers,
+      ((e.clientX - frame.left) / frame.width) * 100,
+      ((e.clientY - frame.top) / frame.height) * 100,
+      { x: (12 / frame.width) * 100, y: (12 / frame.height) * 100 },
+    );
+    // a scoreboard that is not measured yet covers the whole picture: then only its lower part counts
+    if (at && !(at.loose && e.clientY < frame.top + frame.height * 0.72)) return setEditing(at.id);
     if (!studio) return;
-    const x = e.clientX / window.innerWidth;
-    const y = e.clientY / window.innerHeight;
-    native!.focusAt!(x, y);
+    native!.focusAt!(e.clientX / window.innerWidth, e.clientY / window.innerHeight);
     setFocusRing({ x: e.clientX, y: e.clientY, id: Date.now() });
   };
 
-  const activeScene = scenes.find((s) =>
-    sceneMatches(s, settings.overlayVisible, items, sbBox),
-  );
+  const onReplay = () => {
+    if (!native) return setNeedApp(true);
+    if (replaying) return native.stopReplay?.();
+    if (!supportsReplay(native)) return say("Replay needs the new NEXORA Live app. Tap Update when it appears.", "error");
+    if (!recording) return setAskRecord(true);
+    native.playReplay!(REPLAY_SECONDS);
+  };
+
+  const fbTarget = state.facebook?.targets.find((t) => t.id === state.facebook?.selectedId)?.name;
+  const where = PLATFORM_LABEL[settings.platform];
+  const destination = settings.platform === "facebook" && settings.liveMode === "facebook" && fbTarget ? fbTarget : where;
   const showPreview = !native || isMock();
+
+  const liveButton = <GoLiveButton state={state} onClick={onGoLive} disabledLook={!native} />;
+  const recordButton = (
+    <RailButton label={recording ? "Stop recording" : "Record to phone"} danger={recording} onClick={onRecord}>
+      {recording ? <Square size={16} fill="white" /> : <Circle size={20} className="text-live" fill="currentColor" />}
+    </RailButton>
+  );
+  const replayButton = (
+    <RailButton label={replaying ? "End replay" : `Replay the last ${REPLAY_SECONDS} seconds`} active={replaying} onClick={onReplay}>
+      <History size={21} />
+    </RailButton>
+  );
+  const flipButton = (
+    <RailButton label="Switch camera" onClick={() => native?.switchCamera()} disabled={!native} small={upright}>
+      <SwitchCamera size={20} />
+    </RailButton>
+  );
+  const micButton = (
+    <RailButton label={state.muted ? "Unmute mic" : "Mute mic"} danger={state.muted} onClick={() => native?.setMuted(!state.muted)} disabled={!native} small={upright}>
+      {state.muted ? <MicOff size={20} /> : <Mic size={20} />}
+    </RailButton>
+  );
 
   return (
     <div className="relative h-full w-full overflow-hidden">
       {showPreview && <BrowserStage scene={scene} picture={picture} />}
 
-      {/* tap the picture to focus (phone app only) */}
-      {studio && (
-        <div
-          className="absolute inset-0"
-          onClick={tapToFocus}
-          aria-hidden="true"
-        />
-      )}
+      {/* tap the picture: pick up what is there, or focus the camera */}
+      <div className="absolute inset-0" onClick={tapPicture} aria-hidden="true" />
       {focusRing && (
         <span
           key={focusRing.id}
@@ -414,239 +564,127 @@ export default function App() {
         />
       )}
 
-      <div className="safe-pad pointer-events-none absolute inset-0 flex">
-        {/* left: brand + status, studio dock */}
-        <div className="flex flex-1 flex-col items-start gap-2">
-          <div className="pointer-events-auto flex flex-wrap items-center gap-2">
-            <div className="glass rounded-xl px-2.5 py-2">
-              <Wordmark />
-            </div>
-            <StatusPill state={state} now={now} />
-            {recording && (
-              <span className="flex items-center gap-1.5 rounded-lg border border-live/60 bg-black/55 px-2.5 py-1.5 text-xs font-bold text-white">
-                <span className="animate-live size-2 rounded-full bg-live" />
-                REC{" "}
-                <span className="tabular font-semibold">
-                  {formatDuration(now - (state.recordingSince ?? now))}
+      {editing === null && (
+        <div className={`safe-pad pointer-events-none absolute inset-0 flex ${upright ? "flex-col" : ""}`}>
+          <div className="flex min-h-0 flex-1 flex-col items-start gap-2">
+            {/* what is happening and where it goes */}
+            <header className="pointer-events-auto flex w-full items-center gap-2">
+              <StatusPill state={state} now={now} />
+              {recording && (
+                <span className="flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-live/60 bg-black/55 px-2.5 text-xs font-bold text-white">
+                  <span className="animate-live size-2 rounded-full bg-live" />
+                  <span className="sr-only">Recording</span>
+                  <span className="tabular font-semibold">{formatDuration(now - (state.recordingSince ?? now))}</span>
                 </span>
-              </span>
+              )}
+              {!active && (
+                <button type="button" onClick={openSettings} aria-label={`Live settings, goes to ${destination}`} className="glass flex h-9 min-w-0 items-center gap-1.5 rounded-xl px-3 text-xs font-medium text-fg">
+                  <Radio size={14} className="shrink-0 text-accent-text" />
+                  <span className="truncate">{destination}</span>
+                  <ChevronRight size={14} className="-mr-1 shrink-0 text-muted" />
+                </button>
+              )}
+              {live && <span className="glass tabular flex h-9 shrink-0 items-center rounded-xl px-2.5 text-xs text-fg-2">{formatBitrate(state.bitrateKbps)}</span>}
+            </header>
+
+            {update && !updateHidden && !active && !recording && (
+              <div className="pointer-events-auto glass flex max-w-sm items-center gap-2.5 rounded-xl py-2 pr-2 pl-3 text-xs text-fg">
+                <Download size={16} className="shrink-0 text-accent-text" />
+                <span className="flex-1">New app version <b>{update.version}</b> is ready.</span>
+                <button type="button" className="btn btn-primary h-8 px-3 text-xs" onClick={startUpdate}>Update</button>
+                <button type="button" aria-label="Later" className="px-1 text-muted" onClick={() => setUpdateHidden(true)}><X size={16} /></button>
+              </div>
             )}
-            {live && (
-              <span className="glass tabular rounded-lg px-2.5 py-1.5 text-xs text-fg-2">
-                {formatBitrate(state.bitrateKbps)}
-              </span>
+            {!native && (
+              <div className="pointer-events-auto glass flex max-w-xs items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] text-fg-2">
+                <Smartphone size={15} className="shrink-0 text-accent-text" />
+                <span>
+                  Browser preview. Go Live works in the{" "}
+                  <a href="/download/" className="font-semibold text-accent-text underline">NEXORA Live Android app</a>.
+                </span>
+              </div>
             )}
-            {(!native || state.video) && (
-              <span className="glass rounded-lg px-2.5 py-1.5 text-xs text-fg-2">
-                {qualityLabel(
-                  state.video
-                    ? ({ ...settings.quality, ...state.video } as VideoQuality)
-                    : eff,
-                )}
-              </span>
-            )}
-            {activeScene && (
-              <span className="glass flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs text-accent-text">
-                <Clapperboard size={13} /> {activeScene.name}
-              </span>
-            )}
-            {state.muted && (
-              <span className="flex items-center gap-1 rounded-lg bg-danger-soft px-2.5 py-1.5 text-xs font-medium text-danger">
-                <MicOff size={13} /> Muted
-              </span>
+
+            {/* features, apart from the camera controls */}
+            {!upright && (
+              <div className="flex min-h-0 flex-1 items-center">
+                <Features dockRef={dock} open={panel} onOpen={openPanel} />
+              </div>
             )}
           </div>
 
-          {update && !updateHidden && !active && !recording && (
-            <div className="pointer-events-auto glass flex max-w-sm items-center gap-2.5 rounded-xl py-2 pr-2 pl-3 text-xs text-fg">
-              <Download size={16} className="shrink-0 text-accent-text" />
-              <span className="flex-1">
-                New app version <b>{update.version}</b> is ready.
-              </span>
-              <button
-                type="button"
-                className="btn btn-primary h-8 px-3 text-xs"
-                onClick={startUpdate}
-              >
-                Update
-              </button>
-              <button
-                type="button"
-                aria-label="Later"
-                className="px-1 text-muted"
-                onClick={() => setUpdateHidden(true)}
-              >
-                <X size={16} />
-              </button>
+          {upright ? (
+            <>
+              {/* below the NEXORA name, which sits in the top right corner of the video */}
+              <div className="pointer-events-auto absolute right-3 flex flex-col gap-2.5" style={{ top: Math.max(64, frame.top + frame.height * 0.085) }}>
+                {flipButton}{micButton}
+              </div>
+              <div ref={rail} className="pointer-events-auto flex flex-col gap-2">
+                <div className="flex items-center justify-center gap-8">{recordButton}{liveButton}{replayButton}</div>
+                <Features dockRef={dock} open={panel} onOpen={openPanel} row />
+              </div>
+            </>
+          ) : (
+            <div ref={rail} className="pointer-events-auto flex flex-col items-center justify-center gap-2.5">
+              {flipButton}{micButton}{liveButton}{recordButton}{replayButton}
             </div>
           )}
-
-          {!native && (
-            <div className="pointer-events-auto glass flex max-w-xs items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] text-fg-2">
-              <Smartphone size={15} className="shrink-0 text-accent-text" />
-              <span>
-                Browser preview. Go Live works in the{" "}
-                <a href="/download/" className="font-semibold text-accent-text underline">
-                  NEXORA Live Android app
-                </a>
-                .
-              </span>
-            </div>
-          )}
-
-          <nav
-            aria-label="Studio"
-            className="pointer-events-auto flex flex-1 flex-col justify-center gap-2"
-          >
-            <DockButton
-              label="Camera"
-              on={panel === "camera"}
-              onClick={() => openPanel("camera")}
-            >
-              <Camera size={19} />
-            </DockButton>
-            <DockButton
-              label="Picture"
-              on={panel === "picture"}
-              onClick={() => openPanel("picture")}
-            >
-              <Palette size={19} />
-            </DockButton>
-            <DockButton
-              label="Overlays"
-              on={panel === "layers"}
-              onClick={() => openPanel("layers")}
-            >
-              <Layers size={19} />
-            </DockButton>
-            <DockButton
-              label="Scenes"
-              on={panel === "scenes"}
-              onClick={() => openPanel("scenes")}
-            >
-              <Clapperboard size={19} />
-            </DockButton>
-            <DockButton
-              label={FEATURES.music || FEATURES.screenCast ? "Extras: screen, music, comments" : "Extras: highlights, comments"}
-              on={panel === "extras"}
-              onClick={() => openPanel("extras")}
-            >
-              <Sparkles size={19} />
-            </DockButton>
-            <DockButton
-              label={
-                settings.overlayVisible && settings.overlayUrl
-                  ? "Hide scoreboard"
-                  : "Show scoreboard"
-              }
-              on={!!settings.overlayUrl && settings.overlayVisible}
-              onClick={toggleScoreboard}
-            >
-              <PanelBottom size={19} />
-            </DockButton>
-          </nav>
         </div>
+      )}
 
-        {/* right: control rail */}
-        <div className="pointer-events-auto flex flex-col items-center justify-center gap-3">
-          <RailButton label="Settings" onClick={() => setSheetOpen(true)}>
-            <SettingsIcon size={20} />
-          </RailButton>
-          <RailButton
-            label={recording ? "Stop recording" : "Record to phone"}
-            danger={recording}
-            onClick={onRecord}
-            disabled={!native}
-          >
-            {recording ? (
-              <Square size={16} fill="white" />
-            ) : (
-              <Circle size={20} className="text-live" fill="currentColor" />
-            )}
-          </RailButton>
+      {padUrl && !padOpen && editing === null && (
+        <button
+          type="button"
+          onClick={() => setPadOpen(true)}
+          className="glass absolute left-1/2 flex h-11 -translate-x-1/2 items-center gap-2 rounded-full px-5 text-sm font-semibold text-fg"
+          style={{ bottom: upright ? 176 : 12 }}
+        >
+          <PencilLine size={17} className="text-accent-text" /> Score
+        </button>
+      )}
 
-          {supportsReplay(native) && (
-            <RailButton
-              label={replaying ? "End replay" : "Replay last 12 seconds"}
-              active={replaying}
-              onClick={() => {
-                if (replaying) return native!.stopReplay?.();
-                if (!recording) return say("Turn on Record or Auto highlights first: replays come from the recording.", "error");
-                native!.playReplay!(12);
-              }}
-            >
-              <History size={20} />
-            </RailButton>
-          )}
-
-          <GoLiveButton
-            state={state}
-            onClick={onGoLive}
-            disabledLook={!native}
-          />
-
-          <RailButton
-            label="Switch camera"
-            onClick={() => native?.switchCamera()}
-            disabled={!native}
-          >
-            <SwitchCamera size={20} />
-          </RailButton>
-          <RailButton
-            label={state.muted ? "Unmute mic" : "Mute mic"}
-            danger={state.muted}
-            onClick={() => native?.setMuted(!state.muted)}
-            disabled={!native}
-          >
-            {state.muted ? <MicOff size={20} /> : <Mic size={20} />}
-          </RailButton>
-        </div>
-      </div>
-
+      <WidgetsPanel
+        open={panel === "widgets"}
+        view={widgetView}
+        onView={setWidgetView}
+        onClose={() => setPanel(null)}
+        native={native}
+        state={state}
+        canvas={canvas}
+        settings={settings}
+        onSettings={patchSettings}
+        scoreboardBox={box}
+        stripBounds={strip}
+        scoreboardHome={sbHome}
+        onScoreboardBox={updateSbBox}
+        chat={commentsBox}
+        onChat={updateChat}
+        items={shownItems}
+        onItems={updateShown}
+        onMove={(id) => {
+          setPanel(null);
+          setEditing(id);
+        }}
+        onScenes={() => setPanel("scenes")}
+        onOpenSettings={openSettings}
+        say={say}
+      />
       <CameraPanel
         open={panel === "camera"}
         onClose={() => setPanel(null)}
         native={native}
         state={state}
-      />
-      <PicturePanel
-        open={panel === "picture"}
-        onClose={() => setPanel(null)}
-        native={native}
         picture={picture}
-        onChange={updatePicture}
-      />
-      <LayersPanel
-        open={panel === "layers"}
-        onClose={() => setPanel(null)}
-        native={native}
-        overlayUrl={settings.overlayUrl}
-        scoreboardVisible={settings.overlayVisible}
-        onScoreboardVisible={(v) =>
-          updateSettings({ ...settings, overlayVisible: v })
-        }
-        items={items}
-        onItems={updateItems}
-        scoreboardBox={sbBox}
-        stripBounds={strip}
-        scoreboardHome={sbHome}
-        onScoreboardBox={updateSbBox}
-        onMove={(id) => {
-          setPanel(null);
-          setEditing(id);
-        }}
-        onOpenSettings={() => {
-          setPanel(null);
-          setSheetOpen(true);
-        }}
-        say={say}
+        onPicture={updatePicture}
+        shape={settings.shape}
+        onShape={(shape) => patchSettings({ shape })}
       />
       <ExtrasPanel
-        open={panel === "extras"}
+        open={panel === "more"}
         onClose={() => setPanel(null)}
         native={native}
         state={state}
-        comments={commentsBox}
+        sources={`${where}${destination !== where ? ` · ${destination}` : ""} · ${qualityLabel(state.video ? ({ ...settings.quality, ...state.video } as VideoQuality) : eff)}`}
         autoEnd={{
           on: autoEnd,
           onChange: (v) => {
@@ -656,57 +694,35 @@ export default function App() {
         }}
         highlights={{
           on: autoHighlights,
-          linked: !!hlToken,
+          linked: !!linkToken,
           marks: state.highlightMarks ?? 0,
           onChange: (v) => {
             setAutoHighlights(v);
             localStorage.setItem("nxl-highlights", v ? "1" : "0");
           },
         }}
-        onComments={(b) => {
-          setCommentsBox(b);
-          saveCommentsBox(b);
-        }}
-        onOpenSettings={() => {
-          setPanel(null);
-          setSheetOpen(true);
-        }}
+        onOpenSettings={openSettings}
+        onOpenScoreboard={() => openWidgets(SCOREBOARD_ID)}
       />
       <ScenesPanel
         open={panel === "scenes"}
         onClose={() => setPanel(null)}
+        onBack={() => openWidgets(HOME)}
         scenes={scenes}
         scoreboardVisible={settings.overlayVisible}
         scoreboardBox={sbBox}
+        scoreboardBoxV={sbBoxV}
         items={items}
         onApply={applyScene}
         onScenes={updateScenes}
       />
 
       {editing !== null && (
-        <LayoutEditor
-          items={items}
-          scoreboard={scene.scoreboard.visible ? sbBox : null}
-          stripBounds={strip}
-          scoreboardHome={sbHome}
-          onScoreboard={updateSbBox}
-          selectedId={editing}
-          onSelect={setEditing}
-          onChange={(item) =>
-            updateItems(items.map((i) => (i.id === item.id ? item : i)))
-          }
-          onDelete={(id) => {
-            updateItems(items.filter((i) => i.id !== id));
-            setEditing("");
-          }}
-          onDone={() => {
-            setEditing(null);
-            setPanel("layers");
-          }}
-        />
+        <LayoutEditor frame={frame} layers={layers} selectedId={editing} onSelect={setEditing} onDone={() => setEditing(null)} />
       )}
 
       <SettingsSheet
+        key={sheetOpen ? "open" : "closed"}
         open={sheetOpen}
         onClose={() => setSheetOpen(false)}
         settings={settings}
@@ -722,27 +738,27 @@ export default function App() {
         onClose={() => setConfirmStop(false)}
         actions={
           <>
-            <button
-              type="button"
-              className="btn btn-ghost"
-              onClick={() => setConfirmStop(false)}
-            >
-              Keep live
-            </button>
-            <button
-              type="button"
-              className="btn btn-danger"
-              onClick={() => {
-                setConfirmStop(false);
-                native?.stopStream();
-              }}
-            >
-              Stop
-            </button>
+            <button type="button" className="btn btn-ghost" onClick={() => setConfirmStop(false)}>Keep live</button>
+            <button type="button" className="btn btn-danger" onClick={() => { setConfirmStop(false); native?.stopStream(); }}>Stop</button>
           </>
         }
       >
         Viewers will see the stream end.
+      </Dialog>
+
+      <Dialog
+        open={askRecord}
+        title="Replay needs a recording"
+        onClose={() => setAskRecord(false)}
+        actions={
+          <>
+            <button type="button" className="btn btn-ghost" onClick={() => setAskRecord(false)}>Not now</button>
+            <button type="button" className="btn btn-primary" onClick={() => { setAskRecord(false); native?.startRecording?.(); }}>Start recording</button>
+          </>
+        }
+      >
+        A replay shows your viewers the last {REPLAY_SECONDS} seconds again. They come from the recording on this phone, so start
+        recording before the match. Then tap Replay after a wicket or a six.
       </Dialog>
 
       <Dialog
@@ -751,19 +767,8 @@ export default function App() {
         onClose={() => setEndAt(null)}
         actions={
           <>
-            <button type="button" className="btn btn-ghost" onClick={() => setEndAt(null)}>
-              Keep live
-            </button>
-            <button
-              type="button"
-              className="btn btn-danger"
-              onClick={() => {
-                setEndAt(null);
-                native?.stopStream();
-              }}
-            >
-              End now
-            </button>
+            <button type="button" className="btn btn-ghost" onClick={() => setEndAt(null)}>Keep live</button>
+            <button type="button" className="btn btn-danger" onClick={() => { setEndAt(null); native?.stopStream(); }}>End now</button>
           </>
         }
       >
@@ -776,49 +781,46 @@ export default function App() {
         onClose={() => setNeedApp(false)}
         actions={
           <>
-            <button
-              type="button"
-              className="btn btn-ghost"
-              onClick={() => setNeedApp(false)}
-            >
-              Close
-            </button>
-            <a
-              className="btn btn-primary"
-              href={APP_RELEASES_URL}
-              target="_blank"
-              rel="noreferrer"
-            >
-              Get the app
-            </a>
+            <button type="button" className="btn btn-ghost" onClick={() => setNeedApp(false)}>Close</button>
+            <a className="btn btn-primary" href={APP_RELEASES_URL} target="_blank" rel="noreferrer">Get the app</a>
           </>
         }
       >
-        A browser cannot send video to Facebook or record the camera. Install
-        the NEXORA Live app on your Android phone and use it from there. You can
-        still set up overlays and scenes here.
+        A browser cannot send video to Facebook or YouTube, or record the camera. Install the NEXORA Live app on your Android
+        phone and use it from there. You can still set up widgets and scenes here.
       </Dialog>
 
-      <ToastView toast={toast} onDone={() => setToast(null)} />
+      <ToastView toast={toast} onDone={() => setToast(null)} top={padVisible || upright} />
     </div>
   );
 }
 
-function DockButton({
-  label,
-  on,
-  onClick,
-  children,
-}: {
-  label: string;
-  on: boolean;
-  onClick: () => void;
-  children: ReactNode;
-}) {
+const FEATURE_BUTTONS: { id: PanelName; label: string; icon: typeof Layers }[] = [
+  { id: "widgets", label: "Widgets", icon: Layers },
+  { id: "camera", label: "Camera", icon: Camera },
+  { id: "more", label: "More", icon: LayoutGrid },
+];
+
+/** The three feature buttons, with their names: a column beside the picture, or a bar under it. */
+function Features({ dockRef, open, onOpen, row }: { dockRef: Ref<HTMLElement>; open: PanelName | null; onOpen: (p: PanelName) => void; row?: boolean }) {
   return (
-    <RailButton label={label} active={on} onClick={onClick} small>
-      {children}
-    </RailButton>
+    <nav ref={dockRef} aria-label="Features" className={`pointer-events-auto glass flex gap-1 rounded-2xl p-1.5 ${row ? "w-full" : "flex-col"}`}>
+      {FEATURE_BUTTONS.map(({ id, label, icon: Icon }) => {
+        const on = open === id || (id === "widgets" && open === "scenes");
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={on}
+            onClick={() => onOpen(id)}
+            className={`flex h-14 flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-semibold transition active:scale-95 ${row ? "flex-1" : "w-16"} ${on ? "bg-accent text-on-accent" : "text-fg"}`}
+          >
+            <Icon size={21} />
+            {label}
+          </button>
+        );
+      })}
+    </nav>
   );
 }
 
@@ -826,7 +828,7 @@ function StatusPill({ state, now }: { state: NativeState; now: number }) {
   switch (state.status) {
     case "live":
       return (
-        <span className="flex items-center gap-2 rounded-lg bg-live px-2.5 py-1.5 text-xs font-bold tracking-wider text-white">
+        <span className="flex h-9 shrink-0 items-center gap-2 rounded-xl bg-live px-3 text-xs font-bold tracking-wider text-white">
           <span className="animate-live size-2 rounded-full bg-white" />
           LIVE
           <span className="tabular font-semibold">
@@ -848,9 +850,9 @@ function StatusPill({ state, now }: { state: NativeState; now: number }) {
 function Pill({ tone, children }: { tone: string; children: ReactNode }) {
   return (
     <span
-      className={`glass max-w-[50vw] truncate rounded-lg px-2.5 py-1.5 text-xs font-semibold ${tone}`}
+      className={`glass flex h-9 max-w-[50vw] shrink-0 items-center rounded-xl px-3 text-xs font-semibold ${tone}`}
     >
-      {children}
+      <span className="truncate">{children}</span>
     </span>
   );
 }
@@ -876,7 +878,7 @@ function GoLiveButton({
       aria-label={label}
       title={label}
       onClick={onClick}
-      className={`my-1 grid size-[72px] place-items-center rounded-full border-4 transition active:scale-95 ${
+      className={`grid size-[72px] shrink-0 place-items-center rounded-full border-4 transition active:scale-95 ${
         disabledLook
           ? "border-white/25 bg-live/45"
           : "border-white/85 bg-live shadow-[0_0_24px_rgb(255_59_81_/_0.45)]"

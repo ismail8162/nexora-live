@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { currentScene, subscribeScene } from '../lib/compositorStore'
-import { CANVAS_H, CANVAS_W } from '../lib/scene'
+import { canvasOf, type Canvas } from '../lib/scene'
 import { SceneCanvas } from './SceneCanvas'
 
 const subscribeSize = (onChange: () => void) => {
@@ -12,11 +12,11 @@ const subscribeSize = (onChange: () => void) => {
   }
 }
 
-/** How much the 1920×1080 canvas must shrink or grow to fill this page exactly. */
-const canvasScale = () => {
+/** How much the canvas must shrink or grow to fill this page exactly. */
+const canvasScale = (c: Canvas) => {
   const w = window.visualViewport?.width ?? window.innerWidth
   const h = window.visualViewport?.height ?? window.innerHeight
-  return Math.min(w / CANVAS_W, h / CANVAS_H) || 1
+  return Math.min(w / c.w, h / c.h) || 1
 }
 
 /**
@@ -26,7 +26,8 @@ const canvasScale = () => {
  */
 export function CompositorView() {
   const scene = useSyncExternalStore(subscribeScene, currentScene)
-  const scale = useSyncExternalStore(subscribeSize, canvasScale)
+  const c = canvasOf(!!scene.portrait)
+  const scale = useSyncExternalStore(subscribeSize, () => canvasScale(c))
   return (
     <div
       style={{
@@ -34,8 +35,8 @@ export function CompositorView() {
         position: 'absolute',
         left: 0,
         top: 0,
-        width: CANVAS_W,
-        height: CANVAS_H,
+        width: c.w,
+        height: c.h,
         transform: `scale(${scale})`,
         transformOrigin: '0 0',
       }}

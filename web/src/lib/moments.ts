@@ -23,20 +23,45 @@ export function overlayToken(url: string): string | null {
 
 type MatchDoc = { status?: string; summary?: { lastMoment?: Moment } } | undefined;
 
+/** Firebase is only downloaded when something needs the match. */
+async function scoreboardDb() {
+  const [{ initializeApp, getApps }, fs] = await Promise.all([import("firebase/app"), import("firebase/firestore")]);
+  const app = getApps().find((a) => a.name === "scoreboard") ?? initializeApp(SCOREBOARD, "scoreboard");
+  return { db: fs.getFirestore(app), fs };
+}
+
 /** Follows the match behind an overlay link: onMatch gets the match on every change. Returns stop(). */
 function followMatch(token: string, onMatch: (m: MatchDoc) => void, onError: (text: string) => void, lost: string): () => void {
   let stop = () => {};
   let stopped = false;
   (async () => {
-    const [{ initializeApp, getApps }, fs] = await Promise.all([import("firebase/app"), import("firebase/firestore")]);
-    const app = getApps().find((a) => a.name === "scoreboard") ?? initializeApp(SCOREBOARD, "scoreboard");
-    const db = fs.getFirestore(app);
+    const { db, fs } = await scoreboardDb();
     const link = await fs.getDoc(fs.doc(db, "overlayLinks", token));
     const matchId = link.exists() ? (link.data().matchId as string | undefined) : undefined;
     if (!matchId) return onError("This overlay link was not found. Copy it again from NEXORA Scoreboard.");
     if (stopped) return;
     stop = fs.onSnapshot(fs.doc(db, "matches", matchId), (snap) => onMatch(snap.data() as MatchDoc), () => onError(lost));
   })().catch(() => onError("Could not reach NEXORA Scoreboard."));
+  return () => { stopped = true; stop(); };
+}
+
+/**
+ * Is this overlay link used on the free trial of NEXORA Scoreboard? Then the video carries the NEXORA name.
+ * Follows the link, so the name goes away by itself once a plan is bought. A match pass on the match counts as paid.
+ */
+export function watchTrial(token: string, onChange: (trial: boolean) => void): () => void {
+  let stop = () => {};
+  let stopped = false;
+  (async () => {
+    const { db, fs } = await scoreboardDb();
+    if (stopped) return;
+    stop = fs.onSnapshot(fs.doc(db, "overlayLinks", token), async (snap) => {
+      const link = snap.data() as { trial?: boolean; matchId?: string } | undefined;
+      if (!link?.trial) return onChange(false);
+      const match = link.matchId ? await fs.getDoc(fs.doc(db, "matches", link.matchId)).catch(() => null) : null;
+      if (!stopped) onChange(match?.data()?.pass !== true);
+    }, () => {});
+  })().catch(() => {});
   return () => { stopped = true; stop(); };
 }
 

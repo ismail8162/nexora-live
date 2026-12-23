@@ -52,6 +52,9 @@ class WebBridge(private val host: Host) {
     fun markHighlight(label: String)
     fun playReplay(seconds: Int)
     fun stopReplay()
+    fun setScorePad(json: String)
+    fun setVideoShape(shape: String)
+    fun setYouTubeChat(source: String)
   }
 
   @JavascriptInterface
@@ -164,6 +167,15 @@ class WebBridge(private val host: Host) {
 
   @JavascriptInterface
   fun stopReplay() = guarded { host.stopReplay() }
+
+  @JavascriptInterface
+  fun setScorePad(json: String) = guarded { host.setScorePad(json.take(2_000)) }
+
+  @JavascriptInterface
+  fun setVideoShape(shape: String) = guarded { host.setVideoShape(shape) }
+
+  @JavascriptInterface
+  fun setYouTubeChat(source: String) = guarded { host.setYouTubeChat(source.take(300)) }
 
   private fun guarded(block: () -> Unit) {
     if (!host.isTrustedPage()) return

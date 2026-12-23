@@ -4,6 +4,7 @@ import {
   type FacebookState,
   type NativeState,
   type NexoraNative,
+  type ScorePadBox,
 } from "./bridge";
 
 /**
@@ -50,6 +51,7 @@ export function installMockIfRequested(): void {
   let timer = 0;
   let commentTimer = 0;
   let songs = 0;
+  let ytTimer = 0;
   const FAKE_COMMENTS = [
     ["Bilal", "Great bowling!"],
     ["Ayesha", "Score please?"],
@@ -141,9 +143,9 @@ export function installMockIfRequested(): void {
         s.scoreboard.visible,
       );
       set({
-        // a strip along the bottom-left, like a typical scoreboard design
+        // a strip along the bottom, like a typical scoreboard design
         scoreboardBounds: s.scoreboard.visible
-          ? { x: 0.05, y: 0.85, w: 0.33, h: 0.1, url: s.scoreboard.url }
+          ? { x: 0.04, y: 0.86, w: 0.92, h: 0.12, url: s.scoreboard.url }
           : null,
         overlayStatus:
           s.scoreboard.visible ||
@@ -241,6 +243,33 @@ export function installMockIfRequested(): void {
       }),
     setMusicVolume: (v: number) => music({ volume: v }),
     setMusicLoop: (on: boolean) => music({ loop: on }),
+    setVideoShape: (shape: string) => console.info("[mock] setVideoShape", shape),
+    playReplay() {
+      set({ videoSource: "replay" });
+      window.setTimeout(() => set({ videoSource: "camera" }), 5000);
+    },
+    stopReplay: () => set({ videoSource: "camera" }),
+    markHighlight: (label: string) => console.info("[mock] markHighlight", label),
+    setYouTubeChat(source: string) {
+      window.clearInterval(ytTimer);
+      set({ youtube: { status: source ? "finding" : "off", messages: [] } });
+      if (!source) return;
+      let n = 0;
+      ytTimer = window.setInterval(() => {
+        const [name, message] = FAKE_COMMENTS[(n + 2) % FAKE_COMMENTS.length];
+        n++;
+        set({ youtube: { status: "on", messages: [{ id: "m" + n, name, message }, ...state.youtube!.messages].slice(0, 6) } });
+      }, 2500);
+    },
+    // the real app shows this in a window of its own; here it is a frame on top of the page
+    setScorePad(json: string) {
+      const old = document.getElementById("mock-pad") as HTMLIFrameElement | null;
+      if (!json) return old?.remove();
+      const b = JSON.parse(json) as ScorePadBox;
+      const f = old ?? document.body.appendChild(Object.assign(document.createElement("iframe"), { id: "mock-pad" }));
+      if (f.dataset.url !== b.url) { f.dataset.url = b.url; f.src = b.url; }
+      f.style.cssText = `position:fixed;z-index:60;bottom:${b.bottom}px;left:${b.left}px;width:calc(100% - ${b.left + b.right}px);height:104px;border:0;color-scheme:dark;display:${b.visible ? "block" : "none"}`;
+    },
   } satisfies Partial<NexoraNative>);
 
   window.NexoraNative = mock;

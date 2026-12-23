@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Check,
   Eye,
@@ -8,7 +8,6 @@ import {
   LoaderCircle,
   Lock,
   LogOut,
-  QrCode,
   RefreshCw,
   Trash2,
   UserRound,
@@ -19,7 +18,6 @@ import {
   APP_RELEASES_URL,
   isActive,
   supportsFacebook,
-  supportsQr,
   supportsVideoConfig,
 } from "../lib/bridge";
 import {
@@ -35,12 +33,11 @@ import {
   videoKbps,
   type VideoQuality,
   splitCombinedUrl,
-  validateOverlayUrl,
   validateServerUrl,
   validateStreamKey,
   type Settings,
 } from "../lib/settings";
-import { Segmented, Switch } from "./ui";
+import { Segmented } from "./ui";
 
 export function SettingsSheet({
   open,
@@ -110,26 +107,10 @@ function SettingsForm({
   const [liveMode, setLiveMode] = useState<LiveMode>(settings.liveMode);
   const [liveTitle, setLiveTitle] = useState(settings.liveTitle);
   const [serverUrl, setServerUrl] = useState(settings.serverUrl);
-  const [overlayUrl, setOverlayUrl] = useState(settings.overlayUrl);
-  const [overlayVisible, setOverlayVisible] = useState(settings.overlayVisible);
   const [quality, setQuality] = useState<VideoQuality>(settings.quality);
   const [key, setKey] = useState("");
   const [showKey, setShowKey] = useState(false);
   const [tried, setTried] = useState(false);
-  const [qrError, setQrError] = useState("");
-
-  // a QR code scanned on the phone fills the overlay link
-  useEffect(() => {
-    const on = (e: Event) => {
-      const text = String((e as CustomEvent<string>).detail ?? "").trim();
-      if (validateOverlayUrl(text) || !text) return setQrError("That QR code is not an overlay link. Show the QR from NEXORA Scoreboard → Overlay Studio.");
-      setQrError("");
-      setOverlayUrl(text);
-      setOverlayVisible(true);
-    };
-    window.addEventListener("nexora-qr", on);
-    return () => window.removeEventListener("nexora-qr", on);
-  }, []);
 
   const streaming = isActive(state.status);
   // Facebook login can be chosen in a phone app that has it, and shown (not used) in a browser.
@@ -139,7 +120,6 @@ function SettingsForm({
   const serverErr = useFacebook ? null : validateServerUrl(serverFor(platform, serverUrl));
   // the phone keeps one stream key: say so when it was entered for another platform
   const keyMismatch = !!state.hasSavedKey && !!keyFor && keyFor !== platform && !key;
-  const overlayErr = validateOverlayUrl(overlayUrl);
   const keyErr = key ? validateStreamKey(key) : null;
 
   // Split "server + key" only on paste or when leaving the field, never while typing letter by letter.
@@ -155,7 +135,7 @@ function SettingsForm({
 
   const save = () => {
     setTried(true);
-    if (serverErr || overlayErr || keyErr) return;
+    if (serverErr || keyErr) return;
     let savedFor = keyFor;
     if (key && native) {
       native.saveStreamKey(key.trim());
@@ -163,13 +143,12 @@ function SettingsForm({
       savedFor = platform;
     }
     onSave({
+      ...settings,
       platform,
       keyFor: savedFor,
       liveMode,
       liveTitle: liveTitle.trim().slice(0, MAX_TITLE),
       serverUrl: serverUrl.trim(),
-      overlayUrl: overlayUrl.trim(),
-      overlayVisible,
       quality,
     });
     onClose();
@@ -178,7 +157,7 @@ function SettingsForm({
   return (
     <>
       <header className="flex items-center justify-between border-b border-line px-5 py-4">
-        <h2 className="text-base font-semibold">Stream settings</h2>
+        <h2 className="text-base font-semibold">Live settings</h2>
         <button
           type="button"
           aria-label="Close settings"
@@ -352,55 +331,6 @@ function SettingsForm({
           needsUpdate={!!native && !supportsVideoConfig(native)}
         />
 
-        <section className="space-y-2">
-          <h3 className="text-xs font-semibold tracking-wider text-muted uppercase">
-            Scoreboard overlay
-          </h3>
-          <label className="block text-sm font-medium" htmlFor="overlay">
-            Overlay URL
-          </label>
-          <input
-            id="overlay"
-            className="input font-mono text-[13px]"
-            placeholder="https://… (NEXORA Scoreboard overlay link)"
-            value={overlayUrl}
-            onChange={(e) => setOverlayUrl(e.target.value)}
-            spellCheck={false}
-            autoCapitalize="off"
-            autoCorrect="off"
-            inputMode="url"
-            aria-invalid={tried && !!overlayErr}
-          />
-          {tried && overlayErr && (
-            <p className="text-xs text-danger">{overlayErr}</p>
-          )}
-          {supportsQr(native) && (
-            <button
-              type="button"
-              disabled={streaming || !!state.recording}
-              onClick={() => { setQrError(""); native!.scanQr!(); }}
-              className="flex items-center gap-1.5 text-sm font-medium text-accent-text disabled:opacity-40"
-            >
-              <QrCode size={16} /> Scan QR
-            </button>
-          )}
-          {qrError && <p className="text-xs text-danger">{qrError}</p>}
-          {supportsQr(native) && (streaming || !!state.recording) && (
-            <p className="text-xs text-muted">Stop the stream and recording to scan a QR code.</p>
-          )}
-          <div className="flex items-center justify-between pt-1">
-            <span className="text-sm">Show overlay</span>
-            <Switch
-              checked={overlayVisible}
-              onChange={setOverlayVisible}
-              label="Show overlay"
-            />
-          </div>
-          <p className="text-xs text-muted">
-            The overlay is mixed into the video, so your viewers see it
-            too.
-          </p>
-        </section>
       </div>
 
       <footer className="flex gap-2 border-t border-line px-5 py-4">

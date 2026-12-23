@@ -40,6 +40,8 @@ export interface NativeState {
     fps: number;
     /** Target video bitrate in kbps (in auto mode, the current adapted value). */
     targetKbps: number;
+    /** App 0.7.0+: the video is upright (9:16). */
+    portrait?: boolean;
   };
   /** Added in app 0.3.0: recording to the phone's Gallery. */
   recording?: boolean;
@@ -55,6 +57,14 @@ export interface NativeState {
   music?: MusicState;
   /** Added in app 0.5.0: highlights marked in the recording running now. */
   highlightMarks?: number;
+  /** Added in app 0.7.0: the user's YouTube live chat (public messages, newest first). */
+  youtube?: YouTubeChatState;
+}
+
+export interface YouTubeChatState {
+  /** off: not asked for. finding: looking for the channel's live video. waiting: chat open, nothing written yet. */
+  status: "off" | "finding" | "waiting" | "on" | "error";
+  messages: FbComment[];
 }
 
 export interface MusicState {
@@ -181,6 +191,28 @@ export interface NexoraNative {
   playReplay?(seconds: number): void;
   /** Ends a replay early. */
   stopReplay?(): void;
+
+  // ---- Added in app 0.7.0 ----
+  /**
+   * Score buttons on the camera screen (JSON of ScorePadBox, or "" to take them away). The app opens the
+   * Scoreboard page in a window of its own: that page never gets this bridge.
+   */
+  setScorePad?(json: string): void;
+  /** "auto" (turn the phone), "landscape" or "portrait": the shape of the screen and of the video. */
+  setVideoShape?(shape: string): void;
+  /** The user's YouTube channel (@name) or live link, to show its live chat on the video; "" stops it. */
+  setYouTubeChat?(source: string): void;
+}
+
+/** Where the score buttons go, in CSS px of this page. */
+export interface ScorePadBox {
+  url: string;
+  /** false: hidden for now (a panel is open), the page stays loaded */
+  visible: boolean;
+  left: number;
+  right: number;
+  /** space kept free under it (the buttons along the bottom of an upright screen) */
+  bottom: number;
 }
 
 /** Where a newer phone app can be downloaded. */
@@ -220,6 +252,21 @@ export function supportsReplay(native: NexoraNative | null): boolean {
   return !!native && typeof native.playReplay === "function";
 }
 
+/** True when the video can be upright or landscape (app 0.7.0+). */
+export function supportsShape(native: NexoraNative | null): boolean {
+  return !!native && typeof native.setVideoShape === "function";
+}
+
+/** True when the phone app can read the user's YouTube live chat (app 0.7.0+). */
+export function supportsYouTubeChat(native: NexoraNative | null): boolean {
+  return !!native && typeof native.setYouTubeChat === "function";
+}
+
+/** True when the phone app can show the score buttons on the camera screen (app 0.7.0+). */
+export function supportsScorePad(native: NexoraNative | null): boolean {
+  return !!native && typeof native.setScorePad === "function";
+}
+
 /** True when the phone app can cut highlight clips from its recording (app 0.5.0+). */
 export function supportsHighlights(native: NexoraNative | null): boolean {
   return !!native && typeof native.markHighlight === "function" && typeof native.startRecording === "function";
@@ -228,7 +275,8 @@ export function supportsHighlights(native: NexoraNative | null): boolean {
 export type NativeEvent =
   | { type: "state"; state: NativeState }
   | { type: "qr"; text: string }
-  | { type: "link"; overlay: string; title: string }
+  | { type: "link"; overlay: string; title: string; score?: string }
+  | { type: "pad"; open: boolean }
   | { type: "toast"; text: string; level?: "info" | "error" };
 
 declare global {
@@ -268,7 +316,9 @@ export function parseEvent(json: string): NativeEvent | null {
     if (ev?.type === "qr" && typeof ev.text === "string") return { type: "qr", text: ev.text.slice(0, 2000) };
     // "Go Live" in NEXORA Scoreboard opened the app with a match's overlay (see lib/link.ts)
     if (ev?.type === "link" && typeof ev.overlay === "string")
-      return { type: "link", overlay: ev.overlay.slice(0, 2000), title: typeof ev.title === "string" ? ev.title.slice(0, 250) : "" };
+      return { type: "link", overlay: ev.overlay.slice(0, 2000), title: typeof ev.title === "string" ? ev.title.slice(0, 250) : "", ...(typeof ev.score === "string" && ev.score ? { score: ev.score.slice(0, 2000) } : {}) };
+    // the score buttons were hidden with their own arrow
+    if (ev?.type === "pad") return { type: "pad", open: ev.open === true };
     return null;
   } catch {
     return null;

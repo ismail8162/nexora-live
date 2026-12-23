@@ -1,297 +1,176 @@
-import { useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
-import { Check, EyeOff, RotateCcw, Trash2 } from 'lucide-react'
-import {
-  fitInside,
-  SB_SCALE_MAX,
-  SB_SCALE_MIN,
-  fitScoreboard,
-  IMAGE_W_MAX,
-  IMAGE_W_MIN,
-  TEXT_SIZE_MAX,
-  TEXT_SIZE_MIN,
-  type OverlayItem,
-  type ScoreboardBox,
-} from '../lib/scene'
-import { useFrame } from '../lib/useFrame'
-import type { StripBounds } from '../lib/bridge'
-import { itemSize } from '../lib/layout'
-
-/** selectedId for the scoreboard (item ids are random letters and digits, never this). */
-export const SCOREBOARD_ID = 'scoreboard'
+import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { Check, EyeOff, Minus, Plus, RotateCcw, Trash2 } from 'lucide-react'
+import type { FrameRect } from '../lib/useFrame'
+import type { Layer } from '../lib/layers'
 
 const SNAP = 1.2 // percent
 const EDGE = 2.5
 
 /** Pulls a position onto the edge margins or the centre line (or an extra spot) when it is close. */
-function snap(pos: number, size: number, extra: number[] = []): number {
-  const targets = [...extra, 0, 100 - size, EDGE, 100 - size - EDGE, (100 - size) / 2]
+function snap(pos: number, size: number, extra?: number): number {
+  const targets = [...(extra == null ? [] : [extra]), 0, 100 - size, EDGE, 100 - size - EDGE, (100 - size) / 2]
   for (const t of targets) if (Math.abs(pos - t) < SNAP) return t
   return pos
 }
 
-type DragStart = {
-  mode: 'move' | 'resize'
-  size: { w: number; h: number }
-} & ({ kind: 'item'; item: OverlayItem } | { kind: 'scoreboard'; box: ScoreboardBox; strip: StripBounds })
-type Drag = DragStart & { startX: number; startY: number }
-
-const WHOLE_PAGE: StripBounds = { x: 0, y: 0, w: 1, h: 1 }
-
-/** The strip's place on the picture, in percent, for a scoreboard box. */
-function stripRect(box: ScoreboardBox, strip: StripBounds) {
-  return {
-    x: box.x + strip.x * 100 * box.scale,
-    y: box.y + strip.y * 100 * box.scale,
-    w: strip.w * 100 * box.scale,
-    h: strip.h * 100 * box.scale,
-  }
-}
+type Gesture =
+  | { mode: 'move' | 'corner'; layer: Layer; x: number; y: number }
+  | { mode: 'pinch'; layer: Layer; span: number }
 
 /**
- * Move and resize the scoreboard and the overlays with a finger, over the video picture.
- * Boxes show where each visible layer is; drag a box to move it, drag its round corner to resize.
- * The bar at the top has the actions for the picked layer (hide, delete, reset).
+ * Move and resize what is on the picture with fingers: drag to move, two fingers (or the round corner, or − and +)
+ * to resize. Opens when a layer is tapped on the picture. A tap on an empty place closes it.
  */
-export function LayoutEditor({
-  items,
-  scoreboard,
-  stripBounds,
-  scoreboardHome,
-  onScoreboard,
-  selectedId,
-  onSelect,
-  onChange,
-  onDelete,
-  onDone,
-}: {
-  items: OverlayItem[]
-  /** null when the scoreboard is hidden or has no link. */
-  scoreboard: ScoreboardBox | null
-  /** Where the strip is inside the scoreboard page (from the phone); null: use the whole page. */
-  stripBounds: StripBounds | null
-  /** Where Reset puts the scoreboard. */
-  scoreboardHome: ScoreboardBox
-  onScoreboard: (box: ScoreboardBox) => void
+export function LayoutEditor({ frame, layers, selectedId, onSelect, onDone }: {
+  frame: FrameRect
+  layers: Layer[]
   selectedId: string
   onSelect: (id: string) => void
-  onChange: (item: OverlayItem) => void
-  onDelete: (id: string) => void
   onDone: () => void
 }) {
-  const frame = useFrame()
-  const drag = useRef<Drag | null>(null)
+  const fingers = useRef(new Map<number, { x: number; y: number }>())
+  const gesture = useRef<Gesture | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const sel = layers.find((l) => l.id === selectedId)
 
   const pick = (id: string) => {
     if (id !== selectedId) setConfirmDelete(false)
     onSelect(id)
   }
+  const span = () => {
+    const [a, b] = [...fingers.current.values()]
+    return Math.max(20, Math.hypot(a.x - b.x, a.y - b.y))
+  }
 
-  const grab = (e: ReactPointerEvent, d: DragStart, id: string) => {
+  const down = (e: ReactPointerEvent, layer: Layer | undefined, corner = false) => {
     e.stopPropagation()
     e.preventDefault()
     ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
-    pick(id)
-    drag.current = { ...d, startX: e.clientX, startY: e.clientY }
-  }
-
-  const moveTo = (e: ReactPointerEvent) => {
-    const d = drag.current
-    if (!d) return
-    const dx = ((e.clientX - d.startX) / frame.width) * 100
-    const dy = ((e.clientY - d.startY) / frame.height) * 100
-    // Resizing keeps the top-left corner and the shape.
-    const factor = Math.max(0.1, (d.size.w + dx) / d.size.w)
-
-    if (d.kind === 'scoreboard') {
-      // Work on the strip (what the user sees and holds), then turn it back into the page's box.
-      const b = d.box
-      const st = d.strip
-      const r = stripRect(b, st)
-      if (d.mode === 'move') {
-        // the strip's own place (where its design puts it) pulls hardest, so it is easy to put back
-        const home = d.box.scale === scoreboardHome.scale ? stripRect(scoreboardHome, st) : null
-        const x = snap(r.x + dx, r.w, home ? [home.x] : [])
-        const y = snap(r.y + dy, r.h, home ? [home.y] : [])
-        onScoreboard(fitScoreboard({ ...b, x: x - st.x * 100 * b.scale, y: y - st.y * 100 * b.scale }))
-      } else {
-        // the strip's top-left corner stays put
-        const scale = Math.min(SB_SCALE_MAX, Math.max(SB_SCALE_MIN, b.scale * factor))
-        onScoreboard(fitScoreboard({ scale, x: r.x - st.x * 100 * scale, y: r.y - st.y * 100 * scale }))
-      }
+    fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (fingers.current.size === 2) {
+      const l = sel ?? layer
+      gesture.current = l ? { mode: 'pinch', layer: l, span: span() } : null
       return
     }
+    if (!layer) return
+    pick(layer.id)
+    gesture.current = { mode: corner ? 'corner' : 'move', layer, x: e.clientX, y: e.clientY }
+  }
 
-    const it = d.item
-    if (d.mode === 'move') {
-      onChange(fitInside({ ...it, x: snap(it.x + dx, d.size.w), y: snap(it.y + dy, d.size.h) }))
-    } else if (it.kind === 'image') {
-      onChange(fitInside({ ...it, w: Math.min(IMAGE_W_MAX, Math.max(IMAGE_W_MIN, it.w * factor)) }))
-    } else {
-      onChange({ ...it, size: Math.round(Math.min(TEXT_SIZE_MAX, Math.max(TEXT_SIZE_MIN, it.size * factor))) })
+  const move = (e: ReactPointerEvent) => {
+    const f = fingers.current.get(e.pointerId)
+    if (!f) return
+    f.x = e.clientX
+    f.y = e.clientY
+    const g = gesture.current
+    if (!g) return
+    if (g.mode === 'pinch') {
+      if (fingers.current.size >= 2) g.layer.resize(span() / g.span, true)
+      return
     }
+    const r = g.layer.rect
+    const dx = ((e.clientX - g.x) / frame.width) * 100
+    const dy = ((e.clientY - g.y) / frame.height) * 100
+    if (g.mode === 'corner') g.layer.resize(Math.max(0.1, (r.w + dx) / r.w), false)
+    else g.layer.place(snap(r.x + dx, r.w, g.layer.home?.x), snap(r.y + dy, r.h, g.layer.home?.y))
   }
 
-  const end = () => {
-    drag.current = null
+  const up = (e: ReactPointerEvent) => {
+    fingers.current.delete(e.pointerId)
+    gesture.current = null // after a pinch the finger still down does not start dragging
   }
+  const track = { onPointerMove: move, onPointerUp: up, onPointerCancel: up }
 
-  const handlers = { onPointerMove: moveTo, onPointerUp: end, onPointerCancel: end }
-  const strip = stripBounds && stripBounds.w > 0 && stripBounds.h > 0 ? stripBounds : WHOLE_PAGE
-  const sbRect = scoreboard ? stripRect(scoreboard, strip) : null
-  const visible = items.filter((i) => i.visible)
-  const selItem = items.find((i) => i.id === selectedId)
-  const sbSelected = selectedId === SCOREBOARD_ID && !!scoreboard
-  const label = (i: OverlayItem) => (i.kind === 'text' ? i.text || 'Text' : i.name)
+  /** A tap on an empty place closes; two fingers there resize the picked layer. */
+  const emptyTap = useRef(false)
+  const empty = {
+    onPointerDown: (e: ReactPointerEvent) => {
+      emptyTap.current = fingers.current.size === 0
+      down(e, undefined)
+    },
+    onPointerMove: move,
+    onPointerUp: (e: ReactPointerEvent) => {
+      up(e)
+      if (emptyTap.current && fingers.current.size === 0) onDone()
+      emptyTap.current = false
+    },
+    onPointerCancel: up,
+  }
 
   return (
     <div className="fixed inset-0 z-30 touch-none select-none">
-      {/* darken the side bars so the video area is clear; tapping outside the boxes picks nothing */}
-      <div className="absolute inset-0 bg-black/35" onPointerDown={() => pick('')} />
+      <div className="absolute inset-0 bg-black/30" {...empty} />
       <div
-        className="absolute border border-dashed border-white/50"
-        style={{ left: frame.left, top: frame.top, width: frame.width, height: frame.height, boxShadow: '0 0 0 9999px rgb(0 0 0 / 0.35)' }}
-        onPointerDown={(e) => e.target === e.currentTarget && pick('')}
+        className="pointer-events-none absolute border border-dashed border-white/40"
+        style={{ left: frame.left, top: frame.top, width: frame.width, height: frame.height }}
       >
-        {/* centre guides */}
-        <div className="pointer-events-none absolute inset-y-0 left-1/2 border-l border-white/10" />
-        <div className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-white/10" />
-
-        {scoreboard && sbRect && (
-          <Box
-            name="Scoreboard"
-            selected={sbSelected}
-            scoreboard
-            wholePage={strip === WHOLE_PAGE}
-            style={{ left: `${sbRect.x}%`, top: `${sbRect.y}%`, width: `${sbRect.w}%`, height: `${sbRect.h}%` }}
-            onMove={(e) =>
-              grab(e, { kind: 'scoreboard', mode: 'move', box: scoreboard, strip, size: { w: sbRect.w, h: sbRect.h } }, SCOREBOARD_ID)
-            }
-            onResize={(e) =>
-              grab(e, { kind: 'scoreboard', mode: 'resize', box: scoreboard, strip, size: { w: sbRect.w, h: sbRect.h } }, SCOREBOARD_ID)
-            }
-            handlers={handlers}
-          />
-        )}
-
-        {visible.map((item) => {
-          const size = itemSize(item)
-          return (
-            <Box
-              key={item.id}
-              name={label(item)}
-              selected={item.id === selectedId}
-              style={{ left: `${item.x}%`, top: `${item.y}%`, width: `${size.w}%`, height: `${size.h}%` }}
-              onMove={(e) => grab(e, { kind: 'item', mode: 'move', item, size }, item.id)}
-              onResize={(e) => grab(e, { kind: 'item', mode: 'resize', item, size }, item.id)}
-              handlers={handlers}
-            />
-          )
-        })}
+        <div className="absolute inset-y-0 left-1/2 border-l border-white/10" />
+        <div className="absolute inset-x-0 top-1/2 border-t border-white/10" />
+        {layers.map((l) => (
+          <Box key={l.id} layer={l} selected={l.id === selectedId} track={track} onMove={(e) => down(e, l)} onResize={(e) => down(e, l, true)} />
+        ))}
       </div>
 
-      <div className="safe-pad pointer-events-none absolute inset-x-0 top-0 flex justify-center">
-        <div className="pointer-events-auto glass flex max-w-full items-center gap-1.5 rounded-xl py-1.5 pr-1.5 pl-3 text-xs text-fg">
-          {selItem ? (
+      <div className="safe-pad pointer-events-none absolute inset-x-0 top-0 flex flex-col items-center gap-1.5">
+        <div className="pointer-events-auto glass flex max-w-full items-center gap-1 rounded-2xl p-1.5 text-fg">
+          {sel ? (
             <>
-              <span className="max-w-[150px] truncate font-semibold">{label(selItem)}</span>
-              <button
-                type="button"
-                className="btn btn-ghost h-8 px-2.5 text-xs"
-                onClick={() => {
-                  onChange({ ...selItem, visible: false })
-                  pick('')
-                }}
-              >
-                <EyeOff size={14} /> Hide
-              </button>
-              {confirmDelete ? (
-                <button type="button" className="btn btn-danger h-8 px-2.5 text-xs" onClick={() => onDelete(selItem.id)}>
-                  <Trash2 size={14} /> Delete it?
-                </button>
-              ) : (
-                <button type="button" className="btn btn-ghost h-8 px-2.5 text-xs text-danger" onClick={() => setConfirmDelete(true)}>
-                  <Trash2 size={14} /> Delete
-                </button>
-              )}
-            </>
-          ) : sbSelected ? (
-            <>
-              <span className="font-semibold">Scoreboard</span>
-              <span className="text-muted">{Math.round(scoreboard.scale * 100)}%</span>
-              <button type="button" className="btn btn-ghost h-8 px-2.5 text-xs" onClick={() => onScoreboard(scoreboardHome)}>
-                <RotateCcw size={14} /> Reset
-              </button>
+              <span className="max-w-24 truncate px-2 text-[13px] font-semibold">{sel.name}</span>
+              <Tool label="Smaller" onClick={() => sel.resize(1 / 1.1, true)}><Minus size={18} /></Tool>
+              <Tool label="Bigger" onClick={() => sel.resize(1.1, true)}><Plus size={18} /></Tool>
+              {sel.reset && <Tool label="Put back" onClick={sel.reset}><RotateCcw size={17} /></Tool>}
+              <Tool label="Hide" onClick={() => { sel.hide(); onDone() }}><EyeOff size={17} /></Tool>
+              {sel.remove && (confirmDelete
+                ? <button type="button" className="btn btn-danger h-10 px-3 text-xs" onClick={() => { sel.remove!(); onDone() }}>Delete?</button>
+                : <Tool label="Delete" onClick={() => setConfirmDelete(true)}><Trash2 size={17} className="text-danger" /></Tool>)}
             </>
           ) : (
-            <span className="pr-1.5">
-              {visible.length || scoreboard ? 'Tap a box to pick it · drag to move · drag the round corner to resize' : 'Nothing visible to move'}
-            </span>
+            <span className="px-2 text-xs">{layers.length ? 'Tap something on the picture to move it' : 'Nothing on the picture to move'}</span>
           )}
-          <button type="button" className="btn btn-primary h-8 px-3 text-xs" onClick={onDone}>
-            <Check size={15} /> Done
-          </button>
+          <button type="button" className="btn btn-primary h-10 px-3.5 text-[13px]" onClick={onDone}><Check size={16} /> Done</button>
         </div>
+        {sel && <p className="text-xs font-medium text-white/85 [text-shadow:0_1px_3px_#000]">Drag to move · two fingers to resize</p>}
       </div>
     </div>
   )
 }
 
-function Box({
-  name,
-  selected,
-  scoreboard = false,
-  wholePage = false,
-  style,
-  onMove,
-  onResize,
-  handlers,
-}: {
-  name: string
+function Tool({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
+  return (
+    <button type="button" aria-label={label} title={label} onClick={onClick} className="grid size-10 shrink-0 place-items-center rounded-xl active:bg-white/15">
+      {children}
+    </button>
+  )
+}
+
+type Track = Record<'onPointerMove' | 'onPointerUp' | 'onPointerCancel', (e: ReactPointerEvent) => void>
+
+function Box({ layer: l, selected, track, onMove, onResize }: {
+  layer: Layer
   selected: boolean
-  scoreboard?: boolean
-  /** The box is the whole scoreboard page (strip not measured): keep labels and handle inside. */
-  wholePage?: boolean
-  style: CSSProperties
+  track: Track
   onMove: (e: ReactPointerEvent) => void
   onResize: (e: ReactPointerEvent) => void
-  handlers: {
-    onPointerMove: (e: ReactPointerEvent) => void
-    onPointerUp: () => void
-    onPointerCancel: () => void
-  }
 }) {
-  const look = selected
-    ? 'border-2 border-accent bg-accent/10'
-    : scoreboard
-      ? 'border border-dashed border-warning/80'
-      : 'border border-white/70 bg-white/5'
   return (
     <div
       role="button"
-      aria-label={`Drag ${name}`}
+      aria-label={`Move ${l.name}`}
       onPointerDown={onMove}
-      {...handlers}
-      className={`absolute cursor-move rounded-[3px] ${look}`}
-      style={style}
+      {...track}
+      className={`pointer-events-auto absolute cursor-move rounded-md ${selected ? 'border-2 border-accent bg-accent/10' : 'border border-white/60'}`}
+      style={{ left: `${l.rect.x}%`, top: `${l.rect.y}%`, width: `${l.rect.w}%`, height: `${l.rect.h}%` }}
     >
-      <span
-        className={`absolute left-0 max-w-[160px] truncate rounded px-1 text-[10px] leading-4 font-semibold ${
-          wholePage ? 'top-1 left-1' : '-top-5'
-        } ${selected ? 'bg-accent text-on-accent' : scoreboard ? 'bg-warning text-black' : 'bg-black/70 text-white'}`}
-      >
-        {name}
-      </span>
       {selected && (
         <span
           role="button"
-          aria-label={`Resize ${name}`}
+          aria-label={`Resize ${l.name}`}
           onPointerDown={onResize}
-          {...handlers}
+          {...track}
           // a box as big as the picture keeps its handle inside, where a finger can reach it
-          className={`absolute ${wholePage ? 'right-1.5 bottom-1.5' : '-right-3.5 -bottom-3.5'} grid size-7 cursor-nwse-resize place-items-center rounded-full border-2 border-white bg-accent shadow`}
+          className={`absolute ${l.loose ? 'right-1.5 bottom-1.5' : '-right-4 -bottom-4'} grid size-8 cursor-nwse-resize place-items-center rounded-full border-2 border-white bg-accent shadow`}
         >
-          <span className="size-1.5 rounded-full bg-white" />
+          <span className="size-2 rounded-full bg-white" />
         </span>
       )}
     </div>

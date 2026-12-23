@@ -1,6 +1,7 @@
 package com.nexora.live
 
 import java.io.File
+import com.pedro.encoder.input.sources.OrientationConfig
 import com.pedro.encoder.input.sources.video.VideoFileSource
 import android.net.Uri
 import android.content.Context
@@ -52,6 +53,8 @@ class StreamController(
 
   /** The video setting actually in use (may differ from the request if the phone could not do it). */
   @Volatile var quality: VideoQuality = VideoQuality.AUTO; private set
+  /** The video is upright (9:16). Only [prepare] changes it, so it cannot change while live or recording. */
+  @Volatile var portrait = false; private set
   /** Current target video bitrate in kbps (moves in auto mode). */
   @Volatile var targetKbps = 0; private set
 
@@ -73,13 +76,14 @@ class StreamController(
   }
 
   /**
-   * Sets up camera, encoder and mic for [wanted]. Preview must be stopped first.
+   * Sets up camera, encoder and mic for [wanted], upright or landscape. Stops the preview.
    * Falls back to 720p 30fps when the phone cannot do the requested size/fps.
    * Returns the quality actually used, or null when even the fallback failed.
    */
-  fun prepare(wanted: VideoQuality): VideoQuality? {
+  fun prepare(wanted: VideoQuality, upright: Boolean): VideoQuality? {
     if (stream.isStreaming || stream.isRecording) return quality
     stopPreview()
+    portrait = upright
     val used = listOf(wanted, VideoQuality.SAFE).distinct().firstOrNull { tryPrepareVideo(it) }
     if (used != null && !audioPrepared) {
       audioPrepared = runCatching { stream.prepareAudio(AUDIO_SAMPLE_RATE, true, AUDIO_BITRATE) }.getOrDefault(false)
@@ -95,7 +99,7 @@ class StreamController(
   }
 
   private fun tryPrepareVideo(q: VideoQuality): Boolean = try {
-    stream.prepareVideo(q.width, q.height, q.bitrate, fps = q.fps, iFrameInterval = KEYFRAME_SECONDS, rotation = 0)
+    stream.prepareVideo(q.width, q.height, q.bitrate, fps = q.fps, iFrameInterval = KEYFRAME_SECONDS, rotation = if (portrait) 90 else 0)
   } catch (_: Exception) {
     false
   }
@@ -168,6 +172,8 @@ class StreamController(
         }
       }
       stream.changeVideoSource(source)
+      // The library plays files as landscape; an upright recording has to fill the upright picture.
+      if (portrait) stream.getGlInterface().setOrientationConfig(OrientationConfig(cameraOrientation = 0, isPortrait = true))
       videoSourceName = "replay"
       onChange()
       true

@@ -113,8 +113,18 @@ export interface Settings {
   serverUrl: string;
   overlayUrl: string;
   overlayVisible: boolean;
+  /** Score buttons on this camera phone's screen. Off unless the user chooses it: most score on another phone. */
+  scoreHere: boolean;
+  /** NEXORA Scoreboard's scorer link of the match (only used while scoreHere is on). */
+  scorerLink: string;
+  /** auto: hold the phone upright for upright video, sideways for landscape video. */
+  shape: VideoShape;
+  /** The user's YouTube channel (@name) or live link, for the live chat on the video. */
+  youtubeChat: string;
   quality: VideoQuality;
 }
+
+export type VideoShape = "auto" | "landscape" | "portrait";
 
 export const DEFAULT_SETTINGS: Settings = {
   platform: "facebook",
@@ -124,6 +134,10 @@ export const DEFAULT_SETTINGS: Settings = {
   serverUrl: FACEBOOK_SERVER_URL,
   overlayUrl: "",
   overlayVisible: true,
+  scoreHere: false,
+  scorerLink: "",
+  shape: "auto",
+  youtubeChat: "",
   quality: DEFAULT_QUALITY,
 };
 
@@ -152,6 +166,10 @@ export function loadSettings(): Settings {
       overlayUrl: typeof s.overlayUrl === "string" ? s.overlayUrl : "",
       overlayVisible:
         typeof s.overlayVisible === "boolean" ? s.overlayVisible : true,
+      scoreHere: s.scoreHere === true,
+      scorerLink: typeof s.scorerLink === "string" ? s.scorerLink : "",
+      shape: s.shape === "landscape" || s.shape === "portrait" ? s.shape : "auto",
+      youtubeChat: typeof s.youtubeChat === "string" ? s.youtubeChat : "",
       quality: parseQuality(s.quality),
     };
   } catch {

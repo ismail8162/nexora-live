@@ -1,21 +1,24 @@
 import type { ReactNode } from 'react'
-import { X } from 'lucide-react'
+import { ChevronLeft, X } from 'lucide-react'
 import { APP_RELEASES_URL } from '../lib/bridge'
 
 /**
  * Studio side panel. Unlike Settings it does not darken the picture, so changes can be seen
- * on the video while adjusting. Tapping the picture closes it.
+ * on the video while adjusting. Tapping the picture closes it. On an upright screen it comes from the bottom.
  */
 export function Panel({
   open,
   title,
   onClose,
+  onBack,
   children,
   footer,
 }: {
   open: boolean
   title: string
   onClose: () => void
+  /** shows a back arrow */
+  onBack?: () => void
   children: ReactNode
   footer?: ReactNode
 }) {
@@ -25,13 +28,20 @@ export function Panel({
       <aside
         role="dialog"
         aria-label={title}
-        className={`absolute inset-y-0 left-0 flex w-[min(340px,88vw)] flex-col border-r border-line bg-surface/95 shadow-2xl backdrop-blur transition-transform duration-200 ${
-          open ? 'translate-x-0' : '-translate-x-full'
+        className={`absolute flex flex-col border-line bg-surface/95 shadow-2xl backdrop-blur transition-transform duration-200 landscape:inset-y-0 landscape:left-0 landscape:w-[min(350px,88vw)] landscape:border-r portrait:inset-x-0 portrait:bottom-0 portrait:h-[62%] portrait:rounded-t-3xl portrait:border-t ${
+          open ? '' : 'landscape:-translate-x-full portrait:translate-y-full'
         }`}
       >
         <header className="flex items-center justify-between border-b border-line px-4 py-3">
-          <h2 className="text-[15px] font-semibold">{title}</h2>
-          <button type="button" aria-label={`Close ${title}`} onClick={onClose} className="p-1 text-muted">
+          <span className="flex items-center gap-1">
+            {onBack && (
+              <button type="button" aria-label="Back" onClick={onBack} className="-ml-2 grid size-9 place-items-center rounded-lg text-fg-2">
+                <ChevronLeft size={22} />
+              </button>
+            )}
+            <h2 className="text-base font-semibold">{title}</h2>
+          </span>
+          <button type="button" aria-label={`Close ${title}`} onClick={onClose} className="-mr-2 grid size-9 place-items-center text-muted">
             <X size={20} />
           </button>
         </header>

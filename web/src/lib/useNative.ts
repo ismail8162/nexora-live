@@ -24,7 +24,9 @@ export function useNative() {
       // a scanned QR code goes to whoever asked for it (the Settings sheet)
       else if (ev.type === 'qr') window.dispatchEvent(new CustomEvent('nexora-qr', { detail: ev.text }))
       // the app was opened again from NEXORA Scoreboard's "Go Live" (App.tsx applies it)
-      else if (ev.type === 'link') window.dispatchEvent(new CustomEvent('nexora-link', { detail: { overlay: ev.overlay, title: ev.title } }))
+      else if (ev.type === 'link') window.dispatchEvent(new CustomEvent('nexora-link', { detail: { overlay: ev.overlay, title: ev.title, score: ev.score } }))
+      // the score buttons were hidden with their own arrow
+      else if (ev.type === 'pad') window.dispatchEvent(new CustomEvent('nexora-pad', { detail: ev.open }))
       else setToast({ id: Date.now(), text: ev.text, level: ev.level ?? 'info' })
     }
     return () => {

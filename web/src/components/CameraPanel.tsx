@@ -1,9 +1,12 @@
 import { useState } from 'react'
 import { Flashlight, Focus, ScanEye, Sun } from 'lucide-react'
-import { supportsStudio, type CameraControlsState, type NativeState, type NexoraNative } from '../lib/bridge'
+import { isActive, supportsShape, supportsStudio, type CameraControlsState, type NativeState, type NexoraNative } from '../lib/bridge'
 import { useThrottle } from '../lib/throttle'
 import { Chip, NeedsUpdate, Panel, Section, Slider } from './Panel'
 import { Segmented, Switch } from './ui'
+import { PictureControls } from './PicturePanel'
+import type { Picture } from '../lib/picture'
+import type { VideoShape } from '../lib/settings'
 
 const FALLBACK: CameraControlsState = {
   zoom: 1,
@@ -21,15 +24,34 @@ export function CameraPanel({
   onClose,
   native,
   state,
+  picture,
+  onPicture,
+  shape,
+  onShape,
 }: {
+  picture: Picture
+  onPicture: (p: Picture) => void
+  shape: VideoShape
+  onShape: (s: VideoShape) => void
   open: boolean
   onClose: () => void
   native: NexoraNative | null
   state: NativeState
 }) {
+  const [tab, setTab] = useState<'camera' | 'picture'>('camera')
+  const locked = isActive(state.status) || !!state.recording
   return (
     <Panel open={open} title="Camera" onClose={onClose}>
-      {!native ? (
+      <Segmented label="Camera settings" value={tab} options={[{ value: 'camera', label: 'Camera' }, { value: 'picture', label: 'Colours' }]} onChange={(v) => setTab(v === 'picture' ? 'picture' : 'camera')} />
+      {tab === 'camera' && (!native || supportsShape(native)) && (
+        <Section title="Video shape">
+          <Segmented label="Video shape" disabled={locked} value={shape}
+            options={[{ value: 'auto', label: 'Turn phone' }, { value: 'landscape', label: 'Landscape' }, { value: 'portrait', label: 'Upright' }]}
+            onChange={(v) => onShape(v as VideoShape)} />
+          <p className="text-xs text-muted">{locked ? 'The shape stays the same while you are live or recording.' : shape === 'auto' ? 'Hold the phone upright for upright video, sideways for landscape video.' : 'The video keeps this shape however you hold the phone.'}</p>
+        </Section>
+      )}
+      {tab === 'picture' ? <PictureControls native={native} picture={picture} onChange={onPicture} /> : !native ? (
         <p className="text-sm text-muted">Camera controls work in the NEXORA Live phone app.</p>
       ) : !supportsStudio(native) ? (
         <NeedsUpdate what="Zoom, light, focus and exposure" />

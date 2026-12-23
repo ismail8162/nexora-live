@@ -9,7 +9,7 @@ import { SceneCanvas } from './SceneCanvas'
  * Inside the Android app the camera and overlays are drawn natively behind this page instead.
  */
 export function BrowserStage({ scene, picture }: { scene: ComposedScene; picture: Picture }) {
-  const frame = useFrame()
+  const frame = useFrame(!!scene.portrait)
   return (
     <div className="absolute inset-0 bg-black">
       <div

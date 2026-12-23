@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react'
-import { CANVAS_H, CANVAS_W, imageHeightPct, TEXT_BGS, type OverlayItem, type TextItem } from './scene'
+import { imageHeightPct, LANDSCAPE, TEXT_BGS, type Canvas, type OverlayItem, type TextItem } from './scene'
 
 /** Text look on the 1920×1080 canvas (all values are strings so the DOM measurer can use them too). */
 function textLook(item: TextItem) {
@@ -25,17 +25,17 @@ export function textStyle(item: TextItem): CSSProperties {
 }
 
 /** Size of a text item in percent of the canvas, measured with the real font. */
-export function measureText(item: TextItem): { w: number; h: number } {
+export function measureText(item: TextItem, c: Canvas = LANDSCAPE): { w: number; h: number } {
   const el = document.createElement('div')
   Object.assign(el.style, textLook(item), { position: 'absolute', left: '-20000px', top: '0', visibility: 'hidden' })
   el.textContent = item.text || ' '
   document.body.appendChild(el)
-  const size = { w: (el.offsetWidth / CANVAS_W) * 100, h: (el.offsetHeight / CANVAS_H) * 100 }
+  const size = { w: (el.offsetWidth / c.w) * 100, h: (el.offsetHeight / c.h) * 100 }
   el.remove()
   return size
 }
 
 /** Width and height of any layer in percent of the canvas. */
-export function itemSize(item: OverlayItem): { w: number; h: number } {
-  return item.kind === 'image' ? { w: item.w, h: imageHeightPct(item) } : measureText(item)
+export function itemSize(item: OverlayItem, c: Canvas = LANDSCAPE): { w: number; h: number } {
+  return item.kind === 'image' ? { w: item.w, h: imageHeightPct(item, c) } : measureText(item, c)
 }

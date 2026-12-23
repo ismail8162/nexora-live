@@ -10,25 +10,14 @@ import {
   samePicture,
   type Picture,
 } from '../lib/picture'
-import { Chip, NeedsUpdate, Panel, Section, Slider } from './Panel'
+import { Chip, NeedsUpdate, Section, Slider } from './Panel'
 import { FEATURES } from '../lib/features'
 
-export function PicturePanel({
-  open,
-  onClose,
-  native,
-  picture,
-  onChange,
-}: {
-  open: boolean
-  onClose: () => void
-  native: NexoraNative | null
-  picture: Picture
-  onChange: (p: Picture) => void
-}) {
+/** Colours of the camera picture (a tab of the Camera panel). */
+export function PictureControls({ native, picture, onChange }: { native: NexoraNative | null; picture: Picture; onChange: (p: Picture) => void }) {
   const preset = matchingPreset(picture)
   return (
-    <Panel open={open} title="Picture" onClose={onClose}>
+    <>
       {native && !supportsStudio(native) && <NeedsUpdate what="Picture filters" />}
 
       <Section title="Look">
@@ -98,6 +87,6 @@ export function PicturePanel({
         Only the camera picture changes; the scoreboard and logos keep their real colours. Each extra setting uses a
         little more battery, so leave unused ones at 0.
       </p>
-    </Panel>
+    </>
   )
 }

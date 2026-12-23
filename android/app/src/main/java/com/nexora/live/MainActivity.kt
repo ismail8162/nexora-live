@@ -4,7 +4,9 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
@@ -45,6 +47,8 @@ class MainActivity : Activity(), WebBridge.Host {
   private lateinit var overlay: OverlayRenderer
   private lateinit var preview: SurfaceView
   private lateinit var ui: WebView
+  private lateinit var pad: ScorePad
+  private lateinit var ytChat: YouTubeChat
 
   private val main = Handler(Looper.getMainLooper())
   @Volatile private var trusted = false
@@ -63,6 +67,10 @@ class MainActivity : Activity(), WebBridge.Host {
   private val screenOn get() = controller.videoSourceName == "screen"
   /** Last quality the web app asked for (the phone may be using a fallback). */
   private var requestedQuality: VideoQuality? = null
+  /** "auto" (turn the phone), "landscape" or "portrait". */
+  private var shape = "auto"
+  /** A shape this phone could not do; not tried again. */
+  private var badShape: Boolean? = null
   private var fileCallback: ValueCallback<Array<Uri>>? = null
   private var serviceOn = false
   private val reapplyCamera = object : Runnable {
@@ -86,6 +94,8 @@ class MainActivity : Activity(), WebBridge.Host {
       window.attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
     }
     WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+    shape = getSharedPreferences(PREFS, MODE_PRIVATE).getString("shape", "auto") ?: "auto"
+    lockTurning()
 
     keys = SecureKeyStore(this)
     updater = AppUpdater(this, ::pushToast)
@@ -104,11 +114,14 @@ class MainActivity : Activity(), WebBridge.Host {
 
     val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
     // Order matters: overlay page first (hidden behind the camera surface), then camera, then UI.
+    overlay.setPortrait(screenPortrait())
     overlay.attach(this, root)
     preview = SurfaceView(this)
     root.addView(preview, matchParent())
     ui = createUiWebView()
     root.addView(ui, matchParent())
+    pad = ScorePad(this, root) { sendEvent(JSONObject().put("type", "pad").put("open", false)) }
+    ytChat = YouTubeChat(this, root, ::pushState)
     setContentView(root)
     hideSystemBars()
 
@@ -138,20 +151,28 @@ class MainActivity : Activity(), WebBridge.Host {
     ui.loadUrl(startUrl(intent))
   }
 
-  /** "Go Live" in NEXORA Scoreboard: nexoralive://go?overlay=…&title=… (only a Scoreboard overlay is taken). */
-  private fun goLink(i: Intent?): Pair<String, String>? {
+  /**
+   * "Go Live" in NEXORA Scoreboard: nexoralive://go?overlay=…&title=… (only a Scoreboard overlay is taken).
+   * &score=… is the match's scorer link, sent only when the user scores on this phone too.
+   */
+  private fun goLink(i: Intent?): GoLink? {
     val d = i?.data ?: return null
     if (d.scheme != "nexoralive" || d.host != "go") return null
     val overlay = d.getQueryParameter("overlay") ?: return null
     if (!overlay.startsWith("https://nexora-scoreboard.web.app/overlay/") || overlay.length > 2000) return null
-    return overlay to (d.getQueryParameter("title") ?: "").take(250)
+    val score = d.getQueryParameter("score").orEmpty()
+    val okScore = score.startsWith("https://nexora-scoreboard.web.app/score/") && score.length <= 500
+    return GoLink(overlay, (d.getQueryParameter("title") ?: "").take(250), if (okScore) score else "")
   }
+
+  private class GoLink(val overlay: String, val title: String, val score: String)
 
   private fun startUrl(i: Intent?): String {
     val link = goLink(i) ?: return BuildConfig.WEB_URL
     return Uri.parse(BuildConfig.WEB_URL).buildUpon()
-      .appendQueryParameter("overlay", link.first)
-      .appendQueryParameter("title", link.second)
+      .appendQueryParameter("overlay", link.overlay)
+      .appendQueryParameter("title", link.title)
+      .apply { if (link.score.isNotEmpty()) appendQueryParameter("score", link.score) }
       .build().toString()
   }
 
@@ -159,7 +180,7 @@ class MainActivity : Activity(), WebBridge.Host {
     super.onNewIntent(intent)
     setIntent(intent)
     // already open (maybe live): hand the overlay to the page instead of reloading it
-    goLink(intent)?.let { sendEvent(JSONObject().put("type", "link").put("overlay", it.first).put("title", it.second)) }
+    goLink(intent)?.let { sendEvent(JSONObject().put("type", "link").put("overlay", it.overlay).put("title", it.title).put("score", it.score)) }
   }
 
   override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -178,6 +199,8 @@ class MainActivity : Activity(), WebBridge.Host {
     super.onResume()
     hideSystemBars()
     ui.onResume()
+    pad.resume()
+    ytChat.resume()
     overlay.resume()
   }
 
@@ -186,8 +209,10 @@ class MainActivity : Activity(), WebBridge.Host {
     // While live or recording, keep the overlay page running so the video keeps its scoreboard.
     if (!busy()) {
       overlay.pause()
+      ytChat.pause()
     }
     ui.onPause()
+    pad.pause()
     super.onPause()
   }
 
@@ -233,10 +258,59 @@ class MainActivity : Activity(), WebBridge.Host {
     updater.release()
     controller.release()
     overlay.release()
+    pad.release()
+    ytChat.release()
     ui.removeJavascriptInterface(JS_NAME)
     ui.destroy()
     super.onDestroy()
   }
+
+  // ---------------------------------------------------------------- upright or landscape
+
+  private fun screenPortrait() = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+
+  /** The shape of a running video cannot change, so the screen stays as it is while live, recording or casting. */
+  private fun shapeFixed() = busy() || screenOn || screenStarting || controller.status == "connecting" ||
+    controller.status == "reconnecting" || facebook.starting || controller.videoSourceName == "replay"
+
+  private fun lockTurning() {
+    val fixed = ::facebook.isInitialized && shapeFixed()
+    val wanted = when {
+      fixed -> ActivityInfo.SCREEN_ORIENTATION_LOCKED
+      shape == "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+      shape == "portrait" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+      else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR
+    }
+    if (requestedOrientation != wanted) requestedOrientation = wanted
+  }
+
+  /** Makes the video the shape of the screen: camera, encoder and overlays are set up again. */
+  private fun syncShape() {
+    if (!::ytChat.isInitialized || shapeFixed()) return
+    val p = screenPortrait()
+    if (controller.portrait == p || p == badShape || !controller.prepared) return
+    if (controller.prepare(requestedQuality ?: controller.quality, p) == null) {
+      badShape = p
+      pushToast("This phone could not turn the video.", true)
+      controller.prepare(VideoQuality.SAFE, !p)
+    }
+    startPreviewIfReady()
+  }
+
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    hideSystemBars()
+    main.post { syncShape() }
+  }
+
+  override fun setVideoShape(shape: String) {
+    if (shape !in setOf("auto", "landscape", "portrait") || shape == this.shape) return
+    this.shape = shape
+    getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("shape", shape).apply()
+    lockTurning()
+  }
+
+  override fun setYouTubeChat(source: String) = ytChat.set(source)
 
   // ---------------------------------------------------------------- setup helpers
 
@@ -244,7 +318,7 @@ class MainActivity : Activity(), WebBridge.Host {
     if (!controller.prepared) {
       val wanted = VideoQuality.load(this)
       requestedQuality = wanted
-      if (controller.prepare(wanted) == null) {
+      if (controller.prepare(wanted, screenPortrait()) == null) {
         pushToast("This phone could not set up the camera or microphone.", true)
         return
       }
@@ -261,7 +335,12 @@ class MainActivity : Activity(), WebBridge.Host {
       }
     }
     controller.setPreviewSize(preview.width, preview.height)
-    if (::overlay.isInitialized) overlay.setOutputHeight(controller.quality.height)
+    if (::overlay.isInitialized) {
+      overlay.setPortrait(controller.portrait)
+      // how tall the scoreboard page comes out in the video: all of it, or 9/16 of an upright video's width
+      val short = controller.quality.height
+      overlay.setOutputHeight(if (controller.portrait) short * 9 / 16 else short)
+    }
     effects.rebuild()
     scheduleCameraReapply()
   }
@@ -480,6 +559,8 @@ class MainActivity : Activity(), WebBridge.Host {
   private fun pushState() {
     main.post {
       syncService()
+      lockTurning()
+      syncShape() // turned while live or recording: the video follows once that has ended
       // A Facebook live video made by Go Live ends on Facebook when our stream stops or fails.
       if (facebook.hasLive && (controller.status == "idle" || controller.status == "error")) facebook.end()
     }
@@ -525,7 +606,8 @@ class MainActivity : Activity(), WebBridge.Host {
         .put("mode", controller.quality.mode)
         .put("height", controller.quality.height)
         .put("fps", controller.quality.fps)
-        .put("targetKbps", controller.targetKbps),
+        .put("targetKbps", controller.targetKbps)
+        .put("portrait", controller.portrait),
     )
     .put("videoSource", controller.videoSourceName)
     .put("music", musicJson())
@@ -533,6 +615,7 @@ class MainActivity : Activity(), WebBridge.Host {
     .put("recording", recorder.recording)
     .put("recordingSince", recorder.since)
     .put("highlightMarks", recorder.markCount)
+    .put("youtube", if (::ytChat.isInitialized) ytChat.toJson() else JSONObject.NULL)
     .put("cameraControls", controls.toJson())
     .put(
       "picture",
@@ -729,6 +812,9 @@ class MainActivity : Activity(), WebBridge.Host {
 
   override fun stopReplay() = controller.endReplay()
 
+  /** Score buttons on the screen of this camera phone (off unless the user chose it). */
+  override fun setScorePad(json: String) = pad.set(json)
+
   override fun startScreenCast() {
     if (screenOn || screenStarting) return
     if (!controller.prepared) {
@@ -819,7 +905,7 @@ class MainActivity : Activity(), WebBridge.Host {
     requestedQuality = wanted
     wanted.save(this)
     if (!hasAvPermissions()) return // used once permission is granted
-    val used = controller.prepare(wanted)
+    val used = controller.prepare(wanted, screenPortrait())
     if (used == null) {
       pushToast("This phone could not set up the camera at this quality.", true)
       return
@@ -840,6 +926,7 @@ class MainActivity : Activity(), WebBridge.Host {
 
   private companion object {
     const val JS_NAME = "NexoraNative"
+    const val PREFS = "nxl_screen"
     const val REQ_PERMS = 1
     const val REQ_STORAGE = 2
     const val REQ_FILE = 3

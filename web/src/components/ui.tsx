@@ -107,7 +107,8 @@ export function Dialog({
   )
 }
 
-export function ToastView({ toast, onDone }: { toast: Toast | null; onDone: () => void }) {
+/** top: the score buttons are along the bottom of the screen */
+export function ToastView({ toast, onDone, top = false }: { toast: Toast | null; onDone: () => void; top?: boolean }) {
   // Keep the latest callback without restarting the timer on every re-render (the live timer re-renders each second).
   const done = useRef(onDone)
   useEffect(() => {
@@ -120,7 +121,7 @@ export function ToastView({ toast, onDone }: { toast: Toast | null; onDone: () =
   }, [toast])
   if (!toast) return null
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-6 z-50 flex justify-center px-4">
+    <div className={`pointer-events-none fixed inset-x-0 z-50 flex justify-center px-4 ${top ? 'top-16' : 'bottom-6'}`}>
       <div
         role="status"
         className={`pointer-events-auto flex max-w-md items-center gap-3 rounded-xl border px-4 py-3 text-sm shadow-xl ${

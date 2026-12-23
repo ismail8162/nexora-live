@@ -1,60 +1,62 @@
 import { useState } from 'react'
-import { Clapperboard, Flag, MessageSquareText, MonitorSmartphone, Music, Pause, Play, Plus, Trash2 } from 'lucide-react'
-import { supportsFacebook, supportsHighlights, supportsMedia, type NativeState, type NexoraNative } from '../lib/bridge'
-import type { CommentsBox } from '../lib/scene'
+import { ChevronRight, Clapperboard, Flag, Settings as SettingsIcon, MonitorSmartphone, Music, Pause, Play, Plus, Trash2 } from 'lucide-react'
+import { supportsHighlights, supportsMedia, type NativeState, type NexoraNative } from '../lib/bridge'
 import { useThrottle } from '../lib/throttle'
 import { NeedsUpdate, Panel, Section, Slider } from './Panel'
 import { FEATURES } from '../lib/features'
-import { Segmented, Switch } from './ui'
+import { Switch } from './ui'
 
-/** Extras: auto highlights, ending the live with the match, Facebook comments (screen and music are switched off in lib/features.ts). */
+/** "More": auto highlights, ending the live with the match, live settings (screen and music are switched off in lib/features.ts). */
 export function ExtrasPanel({
   open,
   onClose,
   native,
   state,
-  comments,
   highlights,
+  sources,
   autoEnd,
-  onComments,
   onOpenSettings,
+  onOpenScoreboard,
 }: {
+  /** where the live goes, for example "Facebook · City Sports Club" */
+  sources: string
+  onOpenScoreboard: () => void
   highlights: HighlightsSetting
   autoEnd: { on: boolean; onChange: (on: boolean) => void }
   open: boolean
   onClose: () => void
   native: NexoraNative | null
   state: NativeState
-  comments: CommentsBox
-  onComments: (b: CommentsBox) => void
   onOpenSettings: () => void
 }) {
   const media = !!native && supportsMedia(native)
   return (
-    <Panel open={open} title="Extras" onClose={onClose}>
+    <Panel open={open} title="More" onClose={onClose}>
+      <button type="button" onClick={onOpenSettings} className="flex w-full items-center gap-3 rounded-xl bg-surface-2 px-3 py-3 text-left">
+        <SettingsIcon size={18} className="shrink-0 text-fg-2" />
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm">Live settings</span>
+          <span className="block truncate text-xs text-muted">{sources}</span>
+        </span>
+        <ChevronRight size={17} className="text-muted" />
+      </button>
       {native && !media && (FEATURES.screenCast || FEATURES.music) && <NeedsUpdate what="Screen cast and music" />}
       {FEATURES.screenCast && <ScreenCast native={media ? native : null} state={state} browser={!native} />}
       {FEATURES.music && <MusicSection native={media ? native : null} state={state} browser={!native} />}
-      <HighlightsSection native={native} state={state} h={highlights} onOpenSettings={onOpenSettings} />
+      <HighlightsSection native={native} state={state} h={highlights} onOpenSettings={onOpenScoreboard} />
       <Section title="When the match ends">
         <div className="flex items-center gap-3 rounded-xl bg-surface-2 px-3 py-2.5">
           <Flag size={18} className="shrink-0 text-fg-2" />
           <span className="min-w-0 flex-1">
             <span className="block text-sm">End the live by itself</span>
             <span className="block text-xs text-muted">
-              {highlights.linked ? 'One minute after the scorer ends the match, with a button to keep going.' : 'Needs the NEXORA Scoreboard overlay link.'}
+              {highlights.linked ? 'One minute after the scorer ends the match, with a button to keep going.' : 'Needs a match of NEXORA Scoreboard.'}
             </span>
           </span>
           <Switch label="End the live by itself" checked={autoEnd.on} onChange={autoEnd.onChange} />
         </div>
       </Section>
-      <CommentsSection
-        native={native}
-        state={state}
-        box={comments}
-        onBox={onComments}
-        onOpenSettings={onOpenSettings}
-      />
+      {state.appVersion && <p className="text-center text-xs text-muted">NEXORA Live {state.appVersion}</p>}
     </Panel>
   )
 }
@@ -176,86 +178,6 @@ function MusicSection({ native, state, browser }: { native: NexoraNative | null;
   )
 }
 
-function CommentsSection({
-  native,
-  state,
-  box,
-  onBox,
-  onOpenSettings,
-}: {
-  native: NexoraNative | null
-  state: NativeState
-  box: CommentsBox
-  onBox: (b: CommentsBox) => void
-  onOpenSettings: () => void
-}) {
-  const fb = state.facebook
-  const canFb = !native || supportsFacebook(native)
-  const newApp = !native || Array.isArray(fb?.comments)
-  const latest = fb?.comments ?? []
-  return (
-    <Section title="Facebook comments">
-      {native && !newApp && <NeedsUpdate what="Comments on the video" />}
-      <div className="flex items-center gap-3 rounded-xl bg-surface-2 px-3 py-2.5">
-        <MessageSquareText size={18} className="shrink-0 text-fg-2" />
-        <span className="min-w-0 flex-1">
-          <span className="block text-sm">Show comments on the video</span>
-          <span className="block text-xs text-muted">The newest 4 comments, a few seconds late.</span>
-        </span>
-        <Switch label="Show comments on the video" checked={box.visible} onChange={(v) => onBox({ ...box, visible: v })} />
-      </div>
-      {box.visible && (
-        <>
-          <Segmented
-            label="Side"
-            value={box.side}
-            options={[
-              { value: 'left', label: 'Left' },
-              { value: 'right', label: 'Right' },
-            ]}
-            onChange={(v) => onBox({ ...box, side: v === 'right' ? 'right' : 'left' })}
-          />
-          <Segmented
-            label="Size"
-            value={box.size}
-            options={[
-              { value: 's', label: 'Small' },
-              { value: 'm', label: 'Medium' },
-              { value: 'l', label: 'Large' },
-            ]}
-            onChange={(v) => onBox({ ...box, size: v === 's' || v === 'l' ? v : 'm' })}
-          />
-        </>
-      )}
-      {fb?.commentsDenied && (
-        <p className="rounded-lg bg-warning-soft p-3 text-xs text-warning">
-          Facebook did not allow reading comments. In Settings, disconnect Facebook, connect again and allow every
-          permission.
-        </p>
-      )}
-      {fb?.live && latest.length > 0 && (
-        <ul className="space-y-1 rounded-xl bg-surface-2 p-2 text-xs">
-          {latest.map((c) => (
-            <li key={c.id} className="truncate">
-              {c.name && <span className="font-semibold text-accent-text">{c.name} </span>}
-              {c.message}
-            </li>
-          ))}
-        </ul>
-      )}
-      <p className="text-xs text-muted">
-        Works when you go live with <b>Facebook login</b> on a Page, not with a stream key.
-        {box.visible && !fb?.live && ' Until then, two example comments show where the box goes.'}{' '}
-        {canFb && !fb?.connected && (
-          <button type="button" className="font-semibold text-accent-text underline" onClick={onOpenSettings}>
-            Open Settings
-          </button>
-        )}
-      </p>
-    </Section>
-  )
-}
-
 export interface HighlightsSetting {
   on: boolean
   /** The overlay is a NEXORA Scoreboard link (needed to know when wickets and boundaries happen). */
@@ -283,8 +205,8 @@ function HighlightsSection({ native, state, h, onOpenSettings }: { native: Nexor
       </div>
       {h.on && !h.linked && (
         <p className="text-xs text-warning">
-          Needs the NEXORA Scoreboard overlay link, so the app knows when a wicket or boundary happens.{' '}
-          <button type="button" className="font-medium underline" onClick={onOpenSettings}>Add it in Settings</button>
+          Needs a match of NEXORA Scoreboard, so the app knows when a wicket or boundary happens.{' '}
+          <button type="button" className="font-medium underline" onClick={onOpenSettings}>Connect it</button>
         </p>
       )}
       <p className="text-xs text-muted">
