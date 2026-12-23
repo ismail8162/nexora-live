@@ -86,8 +86,7 @@
   .glass {
     background: var(--glass);
     border: 1px solid var(--glass-border);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
+    /* no backdrop blur: the camera picture is behind the page, so it blurred nothing and only heated the phone */
   }
   .input {
     width: 100%;
@@ -133,5 +132,3 @@
 @keyframes nx-focus { 0% { transform: translate(-50%, -50%) scale(1.5); opacity: 0 } 25% { opacity: 1 } 100% { transform: translate(-50%, -50%) scale(1); opacity: 0 } }
 .animate-focus { animation: nx-focus 0.9s ease-out forwards; }
 
-@keyframes nx-pulse { 0%, 100% { opacity: 1 } 50% { opacity: 0.35 } }
-.animate-live { animation: nx-pulse 1.4s ease-in-out infinite; }

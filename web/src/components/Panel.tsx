@@ -28,8 +28,8 @@ export function Panel({
       <aside
         role="dialog"
         aria-label={title}
-        className={`absolute flex flex-col border-line bg-surface/95 shadow-2xl backdrop-blur transition-transform duration-200 landscape:inset-y-0 landscape:left-0 landscape:w-[min(350px,88vw)] landscape:border-r portrait:inset-x-0 portrait:bottom-0 portrait:h-[62%] portrait:rounded-t-3xl portrait:border-t ${
-          open ? '' : 'landscape:-translate-x-full portrait:translate-y-full'
+        className={`absolute flex flex-col border-line bg-surface/95 transition-transform duration-200 landscape:inset-y-0 landscape:left-0 landscape:w-[min(350px,88vw)] landscape:border-r portrait:inset-x-0 portrait:bottom-0 portrait:h-[62%] portrait:rounded-t-3xl portrait:border-t ${
+          open ? 'shadow-2xl' : 'landscape:-translate-x-full portrait:translate-y-full'
         }`}
       >
         <header className="flex items-center justify-between border-b border-line px-4 py-3">

@@ -25,8 +25,8 @@ android {
     applicationId = "com.nexora.live"
     minSdk = 24
     targetSdk = 35
-    versionCode = 13
-    versionName = "0.7.0"
+    versionCode = 14
+    versionName = "0.7.1"
 
     // The web app this shell loads. The JS bridge is only given to pages on these origins.
     buildConfigField("String", "WEB_URL", "\"https://nexora-live-app.web.app/\"")

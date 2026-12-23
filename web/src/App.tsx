@@ -222,12 +222,13 @@ export default function App() {
     if (studio) sendPicture(JSON.stringify(FEATURES.pictureEffects ? picture : { ...picture, effect: "none" }));
   }, [studio, picture, sendPicture]);
 
-  // Tell the shell which video quality to use (only between streams; the shell ignores repeats).
+  // Tell the shell which video quality to use (apps before 0.7.1: only between streams; the shell ignores repeats).
   const eff = effectiveQuality(settings.quality);
+  const changeLive = !!state.video?.changeLive;
   useEffect(() => {
-    if (!active && !recording && supportsVideoConfig(native))
+    if (((!active && !recording) || changeLive) && supportsVideoConfig(native))
       native!.setVideoConfig!(eff.mode, eff.height, eff.fps);
-  }, [native, active, recording, eff.mode, eff.height, eff.fps]);
+  }, [native, active, recording, changeLive, eff.mode, eff.height, eff.fps]);
 
   // Remove stored pictures no layer or scene uses any more.
   useEffect(() => {
@@ -572,7 +573,7 @@ export default function App() {
               <StatusPill state={state} now={now} />
               {recording && (
                 <span className="flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-live/60 bg-black/55 px-2.5 text-xs font-bold text-white">
-                  <span className="animate-live size-2 rounded-full bg-live" />
+                  <BlinkDot now={now} className="bg-live" />
                   <span className="sr-only">Recording</span>
                   <span className="tabular font-semibold">{formatDuration(now - (state.recordingSince ?? now))}</span>
                 </span>
@@ -584,7 +585,12 @@ export default function App() {
                   <ChevronRight size={14} className="-mr-1 shrink-0 text-muted" />
                 </button>
               )}
-              {live && <span className="glass tabular flex h-9 shrink-0 items-center rounded-xl px-2.5 text-xs text-fg-2">{formatBitrate(state.bitrateKbps)}</span>}
+              {live && (
+                <button type="button" onClick={openSettings} aria-label="Video quality" className="glass tabular flex h-9 shrink-0 items-center gap-1 rounded-xl px-2.5 text-xs text-fg-2">
+                  {state.video && <b className="font-semibold text-fg">{state.video.height}p</b>}
+                  {formatBitrate(state.bitrateKbps)}
+                </button>
+              )}
             </header>
 
             {update && !updateHidden && !active && !recording && (
@@ -824,12 +830,17 @@ function Features({ dockRef, open, onOpen, row }: { dockRef: Ref<HTMLElement>; o
   );
 }
 
+/** Blinks with the clock beside it. An endless CSS animation would redraw the whole screen 60+ times a second. */
+function BlinkDot({ now, className }: { now: number; className: string }) {
+  return <span className={`size-2 rounded-full ${className}`} style={{ opacity: Math.floor(now / 1000) % 2 ? 0.35 : 1 }} />;
+}
+
 function StatusPill({ state, now }: { state: NativeState; now: number }) {
   switch (state.status) {
     case "live":
       return (
         <span className="flex h-9 shrink-0 items-center gap-2 rounded-xl bg-live px-3 text-xs font-bold tracking-wider text-white">
-          <span className="animate-live size-2 rounded-full bg-white" />
+          <BlinkDot now={now} className="bg-white" />
           LIVE
           <span className="tabular font-semibold">
             {formatDuration(now - state.liveSince)}

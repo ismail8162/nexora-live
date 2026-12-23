@@ -20,7 +20,7 @@ export function installMockIfRequested(): void {
   let state: NativeState = {
     ...DEFAULT_STATE,
     appVersion: "0.0.1",
-    video: { mode: "auto", height: 720, fps: 30, targetKbps: 3000 },
+    video: { mode: "auto", height: 720, fps: 30, targetKbps: 3000, changeLive: true },
     recording: false,
     recordingSince: 0,
     cameraControls: {
@@ -127,6 +127,7 @@ export function installMockIfRequested(): void {
           height,
           fps,
           targetKbps: mode === "auto" ? 3000 : 0,
+          changeLive: true,
         },
       });
     },

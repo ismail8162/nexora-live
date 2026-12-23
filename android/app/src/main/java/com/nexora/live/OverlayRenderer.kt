@@ -107,7 +107,7 @@ class OverlayRenderer(
   private val tick = object : Runnable {
     override fun run() {
       capture()
-      main.postDelayed(this, CAPTURE_INTERVAL_MS)
+      main.postDelayed(this, if (scoreCap != null) CAPTURE_INTERVAL_MS else DRAW_INTERVAL_MS)
     }
   }
   private val reloadScore = Runnable {
@@ -377,10 +377,14 @@ class OverlayRenderer(
 
   /** Takes the newest pictures from the virtual displays; false when it had to fall back to drawing. */
   private fun pullDisplays(): Boolean {
+    fresh = false
     val sc = scoreCap ?: return false
     val lc = layerCap ?: return false
-    sc.pull()
-    lc.pull()
+    // both every time: a waiting picture would hold up the display
+    val newScore = sc.pull()
+    val newLayers = lc.pull()
+    if (newScore) unmeasured = true
+    fresh = (newScore && scoreVisible) || (newLayers && layersVisible)
     for ((cap, i) in listOf(sc to 0, lc to 1)) {
       if (capChecked[i] || cap.frame == null) continue
       capChecked[i] = true
@@ -397,9 +401,24 @@ class OverlayRenderer(
     return true
   }
 
+  /** A page drew something new since the last capture. */
+  private var fresh = false
+  /** The scoreboard drew something new since it was last measured, or its strip has not held still yet. */
+  private var unmeasured = true
+
+  /**
+   * Runs four times a second for a whole match, so it must cost nothing while the score stands still:
+   * the picture is only put together again when a page really drew something new (heat and battery).
+   */
   private fun capture() {
     if (!visible()) return
     val onDisplay = pullDisplays()
+    if (onDisplay && scoreVisible && scoreReady && ++probeTick >= PROBE_EVERY) {
+      probeTick = 0
+      if (unmeasured) scoreCap?.frame?.let { measureScore(it) }
+      ensureBox()
+    }
+    if (onDisplay && !fresh && shown != null) return
     val bmp = buffers[next]
     bmp.eraseColor(Color.TRANSPARENT)
     val canvas = Canvas(bmp)
@@ -413,9 +432,10 @@ class OverlayRenderer(
       } else {
         scoreView.width > 0 && runCatching { scoreView.draw(canvas) }.isSuccess
       }
-      if (drew && probeTick++ % PROBE_EVERY == 0) {
+      if (drew && !onDisplay && ++probeTick >= PROBE_EVERY) {
+        probeTick = 0
         // landscape: the bitmap holds only the scoreboard so far; upright: look at the page itself
-        (if (portrait) uprightPage(onDisplay) else bmp)?.let { measureScore(it) }
+        (if (portrait) page else bmp)?.let { measureScore(it) }
         ensureBox()
       }
     }
@@ -465,6 +485,7 @@ class OverlayRenderer(
     val b = pageBox()
     scoreView.evaluateJavascript(boxScript(boxCss(b))) {
       appliedBox = b
+      unmeasured = true
       lastProbe = null // measure again once the strip holds still in its new place
       shown = null
     }
@@ -493,6 +514,7 @@ class OverlayRenderer(
     scoreView.evaluateJavascript(boxScript(boxCss(b))) { r ->
       if (r?.contains("1") == true) {
         lastProbe = null
+        unmeasured = true
         shown = null
       }
     }
@@ -530,6 +552,7 @@ class OverlayRenderer(
     // Report only a box seen twice in a row, so a strip still sliding in isn't taken as its place.
     val steady = same(found, lastProbe)
     lastProbe = found
+    unmeasured = !steady
     if (steady && !same(found, scoreBounds)) {
       scoreBounds = found
       reportStatus()
@@ -568,6 +591,8 @@ class OverlayRenderer(
     const val PX_W = 1440
     const val PX_H = 810
     const val CAPTURE_INTERVAL_MS = 250L
+    /** The old way draws both pages in software every time, so less often. */
+    const val DRAW_INTERVAL_MS = 500L
     const val MAX_SCALE = 3f
     const val PROBE_STEP = 2
     /** No picture at all from a virtual display after this long: use the old drawing instead. */

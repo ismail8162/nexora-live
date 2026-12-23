@@ -177,11 +177,11 @@ class YouTubeChat(
       }
     }
     // first child: behind the camera picture, so it runs as a visible page but nobody sees it
-    root.addView(this, 0, FrameLayout.LayoutParams(720, 1080))
+    root.addView(this, 0, FrameLayout.LayoutParams(480, 640))
   }
 
   private companion object {
-    const val READ_MS = 2_000L
+    const val READ_MS = 4_000L
     const val FIND_MS = 20_000L
     const val DESKTOP = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
     /** Must match youtubeSource() in web/src/lib/link.ts. */
@@ -191,6 +191,12 @@ class YouTubeChat(
 
     /** The newest messages, newest first: words and normal emojis; YouTube's own picture emojis are left out. */
     const val READ_SCRIPT = """(()=>{
+  if(!document.getElementById('nxlCalm')){
+    // nobody sees this page: no smooth scrolling or fading, it would only keep the phone busy
+    const s=document.createElement('style');s.id='nxlCalm';
+    s.textContent='*,*::before,*::after{animation:none!important;transition:none!important}';
+    document.head.appendChild(s);
+  }
   const all=document.querySelectorAll('yt-live-chat-text-message-renderer,yt-live-chat-paid-message-renderer');
   const out=[];
   for(let i=all.length-1;i>=0&&out.length<6;i--){

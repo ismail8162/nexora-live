@@ -21,6 +21,7 @@ import {
   supportsVideoConfig,
 } from "../lib/bridge";
 import {
+  effectiveQuality,
   FPS_OPTIONS,
   PLATFORM_LABEL,
   type Platform,
@@ -54,7 +55,7 @@ export function SettingsSheet({
   onSave: (s: Settings) => void;
   native: NexoraNative | null;
   state: NativeState;
-  /** Recording: video quality cannot change. */
+  /** Recording. */
   busy?: boolean;
 }) {
   // Mounting the form only while open resets the draft each time the sheet opens.
@@ -327,7 +328,12 @@ function SettingsForm({
         <QualitySection
           value={quality}
           onChange={setQuality}
-          locked={streaming || busy}
+          locked={
+            (streaming || busy) &&
+            (!state.video?.changeLive || state.status === "connecting" || (state.videoSource ?? "camera") !== "camera")
+          }
+          running={streaming || busy ? state.video : undefined}
+          recording={busy}
           needsUpdate={!!native && !supportsVideoConfig(native)}
         />
 
@@ -499,16 +505,23 @@ function QualitySection({
   value,
   onChange,
   locked,
+  running,
+  recording,
   needsUpdate,
 }: {
   value: VideoQuality;
   onChange: (q: VideoQuality) => void;
   locked: boolean;
+  /** The quality in use now, while live or recording. */
+  running?: NativeState["video"];
+  recording: boolean;
   needsUpdate: boolean;
 }) {
   const manual = value.mode === "manual";
   const disabled = locked || needsUpdate;
   const mbps = (videoKbps(value) / 1000).toFixed(1);
+  const next = effectiveQuality(value);
+  const newSize = !!running && (running.height !== next.height || running.fps !== next.fps);
   return (
     <section className="space-y-3">
       <h3 className="text-xs font-semibold tracking-wider text-muted uppercase">
@@ -589,7 +602,15 @@ function QualitySection({
       )}
       {locked && (
         <p className="text-xs text-warning">
-          Stop the live stream and recording to change video quality.
+          {running?.changeLive
+            ? "Quality can be changed again in a moment."
+            : "Stop the live stream and recording to change video quality."}
+        </p>
+      )}
+      {!locked && newSize && (
+        <p className="rounded-lg bg-warning-soft p-3 text-xs text-warning">
+          After Save the video pauses for a few seconds, then goes on in the new quality.
+          {recording && " The recording goes on in a second file."}
         </p>
       )}
     </section>

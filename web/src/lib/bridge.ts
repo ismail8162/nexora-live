@@ -42,6 +42,8 @@ export interface NativeState {
     targetKbps: number;
     /** App 0.7.0+: the video is upright (9:16). */
     portrait?: boolean;
+    /** App 0.7.1+: quality can also be changed while live or recording. */
+    changeLive?: boolean;
   };
   /** Added in app 0.3.0: recording to the phone's Gallery. */
   recording?: boolean;

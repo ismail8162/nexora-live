@@ -89,10 +89,12 @@ class MainActivity : Activity(), WebBridge.Host {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    keepScreenOn()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
       window.attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
     }
+    // a 90 or 120 Hz screen only costs battery here: the video has 30 pictures a second
+    window.attributes = window.attributes.apply { preferredRefreshRate = 60f }
     WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
     shape = getSharedPreferences(PREFS, MODE_PRIVATE).getString("shape", "auto") ?: "auto"
     lockTurning()
@@ -106,7 +108,7 @@ class MainActivity : Activity(), WebBridge.Host {
     }
     effects = VideoEffects(controller.stream.getGlInterface(), overlay)
     controls = CameraControls(this, controller.stream)
-    recorder = Recorder(this, controller.stream, onChange = ::pushState, onToast = ::pushToast)
+    recorder = Recorder(this, controller.stream, { controller.quality.run { "${height}p$fps" } }, onChange = ::pushState, onToast = ::pushToast)
     music = MusicLibrary(this)
     facebook = FacebookConnect(this, onChange = ::pushState, onToast = ::pushToast)
     controller.music.volume = music.volume / 100f
@@ -117,6 +119,7 @@ class MainActivity : Activity(), WebBridge.Host {
     overlay.setPortrait(screenPortrait())
     overlay.attach(this, root)
     preview = SurfaceView(this)
+    preview.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ -> sizePreview(r - l, b - t) }
     root.addView(preview, matchParent())
     ui = createUiWebView()
     root.addView(ui, matchParent())
@@ -197,6 +200,7 @@ class MainActivity : Activity(), WebBridge.Host {
 
   override fun onResume() {
     super.onResume()
+    keepScreenOn()
     hideSystemBars()
     ui.onResume()
     pad.resume()
@@ -260,6 +264,8 @@ class MainActivity : Activity(), WebBridge.Host {
     overlay.release()
     pad.release()
     ytChat.release()
+    main.removeCallbacks(letSleep)
+    changing = false
     ui.removeJavascriptInterface(JS_NAME)
     ui.destroy()
     super.onDestroy()
@@ -326,6 +332,33 @@ class MainActivity : Activity(), WebBridge.Host {
     startPreviewIfReady()
   }
 
+  /**
+   * The camera picture on the screen is drawn no finer than 720 lines (as the video itself) and enlarged by the
+   * screen for free: drawing it at the screen's full size is more than double the work, all match long.
+   */
+  private fun sizePreview(w: Int, h: Int) {
+    val short = minOf(w, h)
+    if (short <= PREVIEW_LINES) return
+    preview.holder.setFixedSize(w * PREVIEW_LINES / short, h * PREVIEW_LINES / short)
+  }
+
+  // ---- the screen stays on while live or recording, and for a while after the last touch
+
+  private val letSleep = Runnable {
+    if (shapeFixed()) keepScreenOn() else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+  }
+
+  private fun keepScreenOn() {
+    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    main.removeCallbacks(letSleep)
+    main.postDelayed(letSleep, IDLE_SCREEN_MS)
+  }
+
+  override fun onUserInteraction() {
+    super.onUserInteraction()
+    keepScreenOn()
+  }
+
   private fun startPreviewIfReady() {
     if (!surfaceReady || !controller.prepared) return
     if (runCatching { controller.startPreview(preview) }.isFailure) {
@@ -334,7 +367,7 @@ class MainActivity : Activity(), WebBridge.Host {
         runCatching { controller.startPreview(preview) }
       }
     }
-    controller.setPreviewSize(preview.width, preview.height)
+    preview.holder.surfaceFrame.let { controller.setPreviewSize(it.width(), it.height()) }
     if (::overlay.isInitialized) {
       overlay.setPortrait(controller.portrait)
       // how tall the scoreboard page comes out in the video: all of it, or 9/16 of an upright video's width
@@ -351,7 +384,10 @@ class MainActivity : Activity(), WebBridge.Host {
     main.postDelayed(reapplyCamera, 500)
   }
 
-  private fun busy() = controller.stream.isStreaming || recorder.recording
+  /** The quality is being changed while live or recording (a few seconds). */
+  private var changing = false
+
+  private fun busy() = controller.stream.isStreaming || recorder.recording || changing
 
   /**
    * Foreground service while live, recording or casting the screen, so it keeps going with the
@@ -607,7 +643,8 @@ class MainActivity : Activity(), WebBridge.Host {
         .put("height", controller.quality.height)
         .put("fps", controller.quality.fps)
         .put("targetKbps", controller.targetKbps)
-        .put("portrait", controller.portrait),
+        .put("portrait", controller.portrait)
+        .put("changeLive", true),
     )
     .put("videoSource", controller.videoSourceName)
     .put("music", musicJson())
@@ -899,8 +936,9 @@ class MainActivity : Activity(), WebBridge.Host {
   }
 
   override fun setVideoConfig(mode: String, height: Int, fps: Int) {
-    if (busy() || screenOn || screenStarting || facebook.starting) return
+    if (screenOn || screenStarting || facebook.starting) return
     val wanted = VideoQuality.from(mode, height, fps)
+    if (busy()) return changeQuality(wanted)
     if (wanted == requestedQuality && controller.prepared) return // already set up for this
     requestedQuality = wanted
     wanted.save(this)
@@ -916,6 +954,56 @@ class MainActivity : Activity(), WebBridge.Host {
     startPreviewIfReady()
   }
 
+  /**
+   * Another quality while live or recording. Same size and frame rate: only the bitrate moves, at once.
+   * Otherwise camera and encoder start again: the live connects again with the same key (as after a lost
+   * connection, so it stays the same live video), and the recording goes on in a file of its own.
+   */
+  private fun changeQuality(wanted: VideoQuality) {
+    if (wanted == requestedQuality) return
+    if (changing || controller.status == "connecting" || controller.videoSourceName != "camera") {
+      pushToast("Quality cannot be changed right now. Try again in a moment.", false)
+      return
+    }
+    val old = controller.quality
+    requestedQuality = wanted
+    wanted.save(this)
+    if (wanted.height == old.height && wanted.fps == old.fps) return controller.changeBitrate(wanted)
+
+    changing = true
+    val upright = controller.portrait
+    controller.pauseLive()
+    recorder.cut()
+    val used = controller.prepare(wanted, upright) ?: controller.prepare(old, upright)
+    if (used == null) {
+      changing = false
+      recorder.stop()
+      controller.failLive("The camera could not start again.")
+      pushToast("This phone could not change the quality. Close the app and open it again.", true)
+      return
+    }
+    if (used.height != wanted.height || used.fps != wanted.fps) {
+      pushToast("This phone cannot do ${wanted.height}p at ${wanted.fps} FPS. Using ${used.height}p ${used.fps} FPS.", true)
+    }
+    startPreviewIfReady()
+    goOnWhenCameraRuns(0)
+  }
+
+  /** The camera opens a moment later; starting the encoder before that would open it twice. */
+  private fun goOnWhenCameraRuns(tries: Int) {
+    if (!changing) return
+    if (!controller.stream.videoSource.isRunning() && tries < 60) {
+      main.postDelayed({ goOnWhenCameraRuns(tries + 1) }, 50)
+      return
+    }
+    changing = false
+    runCatching {
+      controller.goOnLive()
+      recorder.goOn()
+    }.onFailure { pushToast("The live could not go on after the change. Tap LIVE again.", true) }
+    pushState()
+  }
+
   override fun installUpdate(apkUrl: String) {
     if (busy()) {
       pushToast("Stop the live stream and recording before updating.", false)
@@ -927,6 +1015,9 @@ class MainActivity : Activity(), WebBridge.Host {
   private companion object {
     const val JS_NAME = "NexoraNative"
     const val PREFS = "nxl_screen"
+    const val PREVIEW_LINES = 720
+    /** Not live, not recording and not touched for this long: the phone may switch its screen off as usual. */
+    const val IDLE_SCREEN_MS = 10 * 60_000L
     const val REQ_PERMS = 1
     const val REQ_STORAGE = 2
     const val REQ_FILE = 3

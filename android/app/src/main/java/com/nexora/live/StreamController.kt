@@ -64,6 +64,8 @@ class StreamController(
   private var reconnectAttempts = 0
   /** Held only while streaming, to scrub it out of error text. */
   private var activeKey: String? = null
+  /** Where the running stream goes, with the key; held only while streaming. */
+  private var activeUrl: String? = null
 
   /** Auto mode: lowers the bitrate when the upload queue grows, raises it again when the network recovers. */
   private val bitrateAdapter = QueueAwareBitrateAdapter(
@@ -127,13 +129,52 @@ class StreamController(
     liveSince = 0
     bitrateKbps = 0
     onChange()
-    stream.startStream(serverUrl.trim().trimEnd('/') + "/" + key)
+    val url = serverUrl.trim().trimEnd('/') + "/" + key
+    activeUrl = url
+    stream.startStream(url)
+  }
+
+  /** Another bitrate for the same size and frame rate: works at once, also while live, without a break. */
+  fun changeBitrate(q: VideoQuality) {
+    quality = q
+    targetKbps = q.bitrate / 1000
+    bitrateAdapter.reset()
+    if (stream.isStreaming || stream.isRecording) runCatching { stream.setVideoBitrateOnFly(q.bitrate) }
+    onChange()
+  }
+
+  /** Leaves the server for a moment, to set the video up again. The live goes on with [goOnLive]. */
+  fun pauseLive() {
+    if (!stream.isStreaming) return
+    status = "reconnecting"
+    bitrateKbps = 0
+    runCatching { stream.stopStream() }
+    onChange()
+  }
+
+  /** Goes on with the same live after [pauseLive], unless it was stopped meanwhile. */
+  fun goOnLive() {
+    val url = activeUrl ?: return
+    if (userStopped || status != "reconnecting" || stream.isStreaming) return
+    reconnectAttempts = 0
+    stream.startStream(url)
+  }
+
+  /** The video could not be set up again: the live ends here. */
+  fun failLive(text: String) {
+    if (status != "reconnecting") return
+    status = "error"
+    message = text
+    activeKey = null
+    activeUrl = null
+    onChange()
   }
 
   fun stop() {
     userStopped = true
     if (stream.isStreaming) stream.stopStream()
     activeKey = null
+    activeUrl = null
     status = "idle"
     bitrateKbps = 0
     liveSince = 0
@@ -225,6 +266,7 @@ class StreamController(
     stopPreview()
     stream.release()
     activeKey = null
+    activeUrl = null
   }
 
   private fun scrub(text: String): String {
@@ -264,6 +306,7 @@ class StreamController(
       message = "Connection failed: " + scrub(reason)
       bitrateKbps = 0
       activeKey = null
+      activeUrl = null
       onChange()
       onToast(message, true)
     }
@@ -281,6 +324,7 @@ class StreamController(
     status = "error"
     message = "Facebook did not accept the stream key."
     activeKey = null
+    activeUrl = null
     onChange()
     onToast(message, true)
   }

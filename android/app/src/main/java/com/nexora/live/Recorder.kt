@@ -24,13 +24,15 @@ import java.util.concurrent.Executors
 class Recorder(
   private val context: Context,
   private val stream: GenericStream,
+  /** Size and frame rate of the video now; pieces of different kinds cannot become one file. */
+  private val kind: () -> String,
   private val onChange: () -> Unit,
   private val onToast: (String, Boolean) -> Unit,
 ) {
   private val main = Handler(Looper.getMainLooper())
   private val io = Executors.newSingleThreadExecutor()
   /** One piece of the recording; a replay closes the piece being recorded so its end can be played. */
-  private class Segment(val file: File, val startMs: Long) { var endMs = 0L }
+  private class Segment(val file: File, val startMs: Long, val kind: String) { var endMs = 0L }
 
   /** Finished pieces of the recording running now, oldest first. */
   private val segments = mutableListOf<Segment>()
@@ -63,7 +65,7 @@ class Recorder(
           main.post { onToast("Recording error. The part recorded so far is kept.", true) }
         }
       })
-      current = Segment(f, System.currentTimeMillis())
+      current = Segment(f, System.currentTimeMillis(), kind())
       true
     } catch (_: Exception) {
       false
@@ -117,6 +119,18 @@ class Recorder(
     }
   }
 
+  /** Closes the piece being recorded, because the video is set up again; [goOn] records the next one. */
+  fun cut() {
+    if (recording) endSegment()
+  }
+
+  fun goOn() {
+    if (!recording || current != null) return
+    if (beginSegment()) return
+    onToast("Recording could not go on after the change; it is saved up to here.", true)
+    stop()
+  }
+
   fun stop() {
     if (!recording) return
     endSegment()
@@ -129,8 +143,15 @@ class Recorder(
     val name = baseName
     if (parts.isEmpty()) return
     io.execute {
-      if (cuts.isNotEmpty()) makeHighlights(name, parts, cuts)
-      publishFull(name, parts)
+      // one file for each stretch of the same size (normally one: quality is seldom changed on the way)
+      val groups = mutableListOf<MutableList<Segment>>()
+      for (p in parts) if (groups.lastOrNull()?.last()?.kind == p.kind) groups.last() += p else groups += mutableListOf(p)
+      groups.forEachIndexed { i, g ->
+        val own = cuts.filter { c -> g.any { c in it.startMs..it.endMs } }
+        val n = if (groups.size == 1) name else "${name}_${i + 1}"
+        if (own.isNotEmpty()) makeHighlights(n, g, own)
+        publishFull(n, g)
+      }
     }
   }
 
