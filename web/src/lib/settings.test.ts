@@ -159,6 +159,8 @@ describe('overlay link of NEXORA Scoreboard (for highlights)', async () => {
     expect(overlayToken('https://nexora-scoreboard.web.app/overlay/abcdefghijklmnopqrstuvwx12')).toBe('abcdefghijklmnopqrstuvwx12'))
   it('ignores other links', () => {
     expect(overlayToken('https://example.com/overlay/abcdefghijklmnopqrstuvwx12')).toBeNull()
+    expect(overlayToken('https://nexoracricket.com/overlay/abcdefghijklmnopqrstuvwx12')).toBe('abcdefghijklmnopqrstuvwx12')
+    expect(overlayToken('https://nexoracricket.com.evil.com/overlay/abcdefghijklmnopqrstuvwx12')).toBeNull()
     expect(overlayToken('https://nexora-scoreboard.web.app/live/m1')).toBeNull()
   })
 })

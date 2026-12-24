@@ -17,7 +17,7 @@ export interface Moment { id: string; kind: MomentKind; over: string }
 
 /** The token of a NEXORA Scoreboard overlay link, or null for any other link. */
 export function overlayToken(url: string): string | null {
-  const m = url.trim().match(/^https:\/\/nexora-scoreboard\.(?:web\.app|firebaseapp\.com)\/overlay\/([A-Za-z0-9_-]{24,})\/?(?:[?#].*)?$/);
+  const m = url.trim().match(/^https:\/\/(?:nexora-scoreboard\.(?:web\.app|firebaseapp\.com)|(?:www\.)?nexoracricket\.com)\/overlay\/([A-Za-z0-9_-]{24,})\/?(?:[?#].*)?$/);
   return m ? m[1] : null;
 }
 

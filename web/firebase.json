@@ -6,6 +6,10 @@
       "firebase.json",
       "**/.*"
     ],
+    "redirects": [
+      { "source": "/download", "destination": "https://nexoracricket.com/live/", "type": 301 },
+      { "source": "/download/", "destination": "https://nexoracricket.com/live/", "type": 301 }
+    ],
     "rewrites": [
       {
         "source": "**",

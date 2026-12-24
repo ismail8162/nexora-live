@@ -4,7 +4,7 @@ Go live on Facebook from your Android phone, with a **live cricket scoreboard** 
 batters and bowler change with every ball, and you can add your logo, text and viewers' comments.
 
 **[⬇ Download the Android app (APK)](https://github.com/ismail8162/nexora-live/releases/latest)** ·
-**[Website](https://nexora-live-app.web.app/download/)** · Free · Android 7.0 or newer · No watermark
+**[Website](https://nexoracricket.com/live/)** · Free · Android 7.0 or newer · No watermark
 
 ![NEXORA Live: Facebook Live with a live cricket scoreboard](web/public/og.png)
 
@@ -12,7 +12,7 @@ batters and bowler change with every ball, and you can add your logo, text and v
 
 - **Facebook Live** with a stream key, or log in with Facebook and go live on your Page with one tap
 - **YouTube Live** with your stream key, or any other RTMP / RTMPS server
-- **Live scoreboard overlay** from [NEXORA Scoreboard](https://nexora-scoreboard.web.app/), updated every ball: tap **Go live with NEXORA Live** there, or **scan its QR code**
+- **Live scoreboard overlay** from [NEXORA Scoreboard](https://nexoracricket.com/), updated every ball: tap **Go live with NEXORA Live** there, or **scan its QR code**
 - **Ends with the match**: the live stops a minute after the scorer ends the match (switch in More)
 - **Replay** the last 12 seconds on the live video with one tap (while recording is on)
 - **Auto highlights**: one video of every wicket, four, six and fifty, made on the phone when the live ends

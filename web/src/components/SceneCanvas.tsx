@@ -106,7 +106,7 @@ function BrandView() {
         <div style={{ fontSize: 34, fontWeight: 800, letterSpacing: '0.1em', whiteSpace: 'nowrap' }}>
           NEXORA <span style={{ color: '#ff5468' }}>LIVE</span>
         </div>
-        <div style={{ marginTop: 8, fontSize: 20, fontWeight: 600, whiteSpace: 'nowrap', opacity: 0.95 }}>nexora-scoreboard.web.app</div>
+        <div style={{ marginTop: 8, fontSize: 20, fontWeight: 600, whiteSpace: 'nowrap', opacity: 0.95 }}>nexoracricket.com</div>
       </div>
     </div>
   )

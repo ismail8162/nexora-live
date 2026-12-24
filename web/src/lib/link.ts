@@ -2,6 +2,8 @@
 // (nexoralive://go?overlay=…&title=…&score=…; the Android app turns it into ?overlay=…&title=… on this page,
 // or sends a "link" event when the app is already open). Only overlays of NEXORA Scoreboard are taken.
 export const SCOREBOARD_ORIGIN = "https://nexora-scoreboard.web.app";
+/** The website has two addresses; links from both are taken. Must match ScorePad.kt. */
+const ORIGINS = [SCOREBOARD_ORIGIN, "https://nexoracricket.com", "https://www.nexoracricket.com"];
 
 export interface GoLink {
   overlay: string;
@@ -13,7 +15,7 @@ export interface GoLink {
 export function isScoreboardOverlay(url: string): boolean {
   try {
     const u = new URL(url);
-    return u.origin === SCOREBOARD_ORIGIN && u.pathname.startsWith("/overlay/");
+    return ORIGINS.includes(u.origin) && u.pathname.startsWith("/overlay/");
   } catch {
     return false;
   }
@@ -23,7 +25,7 @@ export function isScoreboardOverlay(url: string): boolean {
 export function isScorerLink(url: string): boolean {
   try {
     const u = new URL(url.trim());
-    return u.origin === SCOREBOARD_ORIGIN && /^\/score\/[A-Za-z0-9_-]{24,}\/?$/.test(u.pathname);
+    return ORIGINS.includes(u.origin) && /^\/score\/[A-Za-z0-9_-]{24,}\/?$/.test(u.pathname);
   } catch {
     return false;
   }

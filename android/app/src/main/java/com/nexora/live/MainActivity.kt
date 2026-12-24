@@ -162,9 +162,9 @@ class MainActivity : Activity(), WebBridge.Host {
     val d = i?.data ?: return null
     if (d.scheme != "nexoralive" || d.host != "go") return null
     val overlay = d.getQueryParameter("overlay") ?: return null
-    if (!overlay.startsWith("https://nexora-scoreboard.web.app/overlay/") || overlay.length > 2000) return null
+    if (ScorePad.HOSTS.none { overlay.startsWith("https://$it/overlay/") } || overlay.length > 2000) return null
     val score = d.getQueryParameter("score").orEmpty()
-    val okScore = score.startsWith("https://nexora-scoreboard.web.app/score/") && score.length <= 500
+    val okScore = ScorePad.HOSTS.any { score.startsWith("https://$it/score/") } && score.length <= 500
     return GoLink(overlay, (d.getQueryParameter("title") ?: "").take(250), if (okScore) score else "")
   }
 

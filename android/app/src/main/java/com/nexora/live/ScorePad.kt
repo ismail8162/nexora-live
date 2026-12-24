@@ -142,17 +142,19 @@ class ScorePad(
     }
   }
 
-  private companion object {
-    const val JS_NAME = "NexoraPad"
-    const val BAR_DP = 104
-    const val WAITING = "<body style=\"margin:0;font:600 14px sans-serif;color:#fff;background:transparent\">" +
+  companion object {
+    /** The two addresses of NEXORA Scoreboard. Must match link.ts. */
+    val HOSTS = setOf("nexora-scoreboard.web.app", "nexoracricket.com", "www.nexoracricket.com")
+    private const val JS_NAME = "NexoraPad"
+    private const val BAR_DP = 104
+    private const val WAITING = "<body style=\"margin:0;font:600 14px sans-serif;color:#fff;background:transparent\">" +
       "<div style=\"position:fixed;left:4px;right:4px;bottom:4px;padding:18px;border-radius:16px;background:rgba(0,0,0,.7)\">" +
       "Score buttons are waiting for internet…</div></body>"
 
     /** Only the scorer page of NEXORA Scoreboard. */
-    fun allowed(url: String): Boolean {
+    private fun allowed(url: String): Boolean {
       val u = runCatching { Uri.parse(url) }.getOrNull() ?: return false
-      return url.length <= 500 && u.scheme == "https" && u.host == "nexora-scoreboard.web.app" && u.port == -1 &&
+      return url.length <= 500 && u.scheme == "https" && u.host in HOSTS && u.port == -1 &&
         u.path.orEmpty().startsWith("/score/")
     }
   }

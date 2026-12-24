@@ -18,6 +18,7 @@ p { margin: 0; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 8px; }
 
 /* header */
+.prod { display: block; background: #09090c; border-bottom: 1px solid rgb(38 38 46 / .7); } .prod .w { display: flex; height: 40px; gap: 24px; } .prod a:not(.btn) { display: inline-flex; align-items: center; height: 100%; padding: 0 4px; font-size: 13px; border-bottom: 2px solid transparent; } .prod a.on:not(.btn) { color: #fff; border-color: var(--live); }
 header { position: sticky; top: 0; z-index: 30; background: rgb(9 9 12 / .82); backdrop-filter: blur(12px); border-bottom: 1px solid rgb(38 38 46 / .7); }
 header .w { display: flex; align-items: center; justify-content: space-between; height: 64px; gap: 14px; }
 .brand { display: flex; align-items: center; gap: 11px; text-decoration: none; color: var(--text); }
