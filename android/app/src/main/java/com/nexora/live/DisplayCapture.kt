@@ -9,6 +9,8 @@ import android.graphics.drawable.ColorDrawable
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
@@ -26,7 +28,7 @@ import java.nio.ByteBuffer
  *
  * Throws when this phone cannot make the display; the caller then draws the old way.
  */
-class DisplayCapture(activity: Activity, private val view: View, name: String, width: Int, height: Int) {
+class DisplayCapture(activity: Activity, private val view: View, name: String, width: Int, height: Int, onDrawn: () -> Unit = {}) {
   private val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
   private val display: VirtualDisplay
   private val presentation: Presentation
@@ -39,6 +41,8 @@ class DisplayCapture(activity: Activity, private val view: View, name: String, w
     private set
 
   init {
+    // told the moment the page draws something, so an animation is followed from its first picture
+    reader.setOnImageAvailableListener({ onDrawn() }, Handler(Looper.getMainLooper()))
     val dm = activity.getSystemService(DisplayManager::class.java)
     val dpi = activity.resources.displayMetrics.densityDpi
     display = dm.createVirtualDisplay("nexora-$name", width, height, dpi, reader.surface, 0)

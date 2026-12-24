@@ -12,6 +12,7 @@ import android.graphics.RectF
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebResourceError
@@ -84,7 +85,8 @@ class OverlayRenderer(
   /** The scoreboard link [scoreBounds] was measured for. */
   val scoreBoundsUrl: String get() = scoreUrl
   private val probeRow = IntArray(PX_W)
-  private var probeTick = 0
+  /** When to look again where the strip is (uptime). */
+  private var probeAt = 0L
   private var lastProbe: FloatArray? = null
   /** The box the scoreboard page has been told to use (null until it confirms). */
   private var appliedBox: Box? = null
@@ -106,9 +108,30 @@ class OverlayRenderer(
   private val main = Handler(Looper.getMainLooper())
   private val tick = object : Runnable {
     override fun run() {
+      lastCapture = SystemClock.uptimeMillis()
       capture()
       main.postDelayed(this, if (scoreCap != null) CAPTURE_INTERVAL_MS else DRAW_INTERVAL_MS)
     }
+  }
+  private var running = true
+  private var lastCapture = 0L
+  private var lastDrawn = 0L
+  private var burstStart = 0L
+
+  /**
+   * A page drew something: take it now instead of at the next look, up to 25 times a second, so the
+   * scoreboard's animations (a four, a six, a card coming in piece by piece) run smoothly in the video.
+   * While nothing moves this is never called. A page that never stops moving goes back to four looks a
+   * second after a while (heat and battery).
+   */
+  private fun onDrawn() {
+    if (!running || !visible()) return
+    val now = SystemClock.uptimeMillis()
+    if (now - lastDrawn > QUIET_MS) burstStart = now
+    lastDrawn = now
+    if (now - burstStart > BURST_MS) return
+    main.removeCallbacks(tick)
+    main.postDelayed(tick, (FRAME_MS - (now - lastCapture)).coerceIn(0L, FRAME_MS))
   }
   private val reloadScore = Runnable {
     if (scoreUrl.isNotEmpty()) {
@@ -136,7 +159,7 @@ class OverlayRenderer(
           if (!scoreError) scoreReady = true
           appliedBox = null
           applyBox()
-          probeTick = PROBE_EVERY - 2 // first look ~0.5 s after the page is ready
+          probeAt = SystemClock.uptimeMillis() + 500 // first look ~0.5 s after the page is ready
           shown = null
           reportStatus()
         }
@@ -171,7 +194,7 @@ class OverlayRenderer(
     layerView.loadUrl(COMPOSITOR_URL)
   }
 
-  private fun newBuffers() = Array(2) { Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888) }
+  private fun newBuffers() = Array(3) { Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888) }
 
   /** Upright or landscape video. Not while the video is running. */
   fun setPortrait(p: Boolean) {
@@ -189,7 +212,7 @@ class OverlayRenderer(
       layerCap?.release()
       layerCap = null
       try {
-        layerCap = DisplayCapture(a, layerView, "layers", outW, outH)
+        layerCap = DisplayCapture(a, layerView, "layers", outW, outH, ::onDrawn)
         capChecked[1] = false
       } catch (_: Exception) {
         useDraw()
@@ -308,7 +331,7 @@ class OverlayRenderer(
       scoreBounds = null
       appliedBox = null
       lastProbe = null
-      probeTick = 0
+      probeAt = 0L
       scoreReady = false
       scoreError = false
       main.removeCallbacks(reloadScore)
@@ -353,8 +376,8 @@ class OverlayRenderer(
     host = parent
     this.activity = activity
     try {
-      scoreCap = DisplayCapture(activity, scoreView, "score", PX_W, PX_H)
-      layerCap = DisplayCapture(activity, layerView, "layers", outW, outH)
+      scoreCap = DisplayCapture(activity, scoreView, "score", PX_W, PX_H, ::onDrawn)
+      layerCap = DisplayCapture(activity, layerView, "layers", outW, outH, ::onDrawn)
     } catch (_: Exception) {
       useDraw()
     }
@@ -373,6 +396,7 @@ class OverlayRenderer(
       parent.addView(v, i, layoutParams(v))
     }
     shown = null
+    applyBox() // drawn the old way the page has to hold still (CALM_CSS)
   }
 
   /** Takes the newest pictures from the virtual displays; false when it had to fall back to drawing. */
@@ -407,14 +431,13 @@ class OverlayRenderer(
   private var unmeasured = true
 
   /**
-   * Runs four times a second for a whole match, so it must cost nothing while the score stands still:
+   * Runs at least four times a second for a whole match, so it must cost nothing while the score stands still:
    * the picture is only put together again when a page really drew something new (heat and battery).
    */
   private fun capture() {
     if (!visible()) return
     val onDisplay = pullDisplays()
-    if (onDisplay && scoreVisible && scoreReady && ++probeTick >= PROBE_EVERY) {
-      probeTick = 0
+    if (onDisplay && scoreVisible && scoreReady && probeDue()) {
       if (unmeasured) scoreCap?.frame?.let { measureScore(it) }
       ensureBox()
     }
@@ -432,8 +455,7 @@ class OverlayRenderer(
       } else {
         scoreView.width > 0 && runCatching { scoreView.draw(canvas) }.isSuccess
       }
-      if (drew && !onDisplay && ++probeTick >= PROBE_EVERY) {
-        probeTick = 0
+      if (drew && !onDisplay && probeDue()) {
         // landscape: the bitmap holds only the scoreboard so far; upright: look at the page itself
         (if (portrait) page else bmp)?.let { measureScore(it) }
         ensureBox()
@@ -450,7 +472,14 @@ class OverlayRenderer(
     if (prev != null && bmp.sameAs(prev)) return // nothing changed, skip the GPU upload
     filter.setImage(bmp)
     shown = bmp
-    next = 1 - next // draw into the other buffer next time; the GL thread may still read this one
+    next = (next + 1) % buffers.size // draw into another buffer next time; the GL thread may still read this one
+  }
+
+  private fun probeDue(): Boolean {
+    val now = SystemClock.uptimeMillis()
+    if (now < probeAt) return false
+    probeAt = now + PROBE_MS
+    return true
   }
 
   /** Upright video: the untouched page, as last drawn. */
@@ -495,7 +524,7 @@ class OverlayRenderer(
     val f = { v: Float -> String.format(Locale.US, "%.4f", v) }
     return "html{transform-origin:0 0!important;" +
       "transform:translate(${f(b.x)}vw,${f(b.y)}vh) scale(${f(b.scale)})!important;overflow:hidden!important}" +
-      CALM_CSS
+      (if (scoreCap == null) CALM_CSS else "")
   }
 
   /** Puts the box style in (back) only when it is missing or different; answers "1" when it did. */
@@ -564,11 +593,13 @@ class OverlayRenderer(
     else a.indices.all { kotlin.math.abs(a[it] - b[it]) <= 0.004f }
 
   fun pause() {
+    running = false
     main.removeCallbacks(tick)
     views.forEach { it.onPause() }
   }
 
   fun resume() {
+    running = true
     views.forEach { it.onResume() }
     if (visible()) {
       main.removeCallbacks(tick)
@@ -577,6 +608,7 @@ class OverlayRenderer(
   }
 
   fun release() {
+    running = false
     main.removeCallbacks(tick)
     main.removeCallbacks(reloadScore)
     main.removeCallbacks(reloadLayers)
@@ -597,16 +629,24 @@ class OverlayRenderer(
     const val PROBE_STEP = 2
     /** No picture at all from a virtual display after this long: use the old drawing instead. */
     const val SILENT_MS = 8_000L
-    const val PROBE_EVERY = 8 // captures, about every 2 seconds
+    const val PROBE_MS = 2_000L
+    /** While something moves: 25 pictures a second. */
+    const val FRAME_MS = 40L
+    /** Nothing new for this long: the movement is over. */
+    const val QUIET_MS = 700L
+    /** The longest movement followed at full speed. */
+    const val BURST_MS = 15_000L
     const val RELOAD_DELAY_MS = 10_000L
     const val EMPTY_LAYERS = """{"scoreboard":{"url":"","visible":false},"items":[]}"""
     val COMPOSITOR_URL = BuildConfig.WEB_URL + "compositor.html"
 
     /**
-     * No animations, transitions or other GPU layers in the scoreboard page. On the owner's phone a
+     * Only for a phone where the page has to be drawn the old way (no virtual display):
+     * no animations, transitions or other GPU layers in the scoreboard page. On the owner's phone a
      * WebView that is never on screen draws such layers squashed: each time the strip's status line
      * slid in (every few seconds) the whole strip was drawn squashed at the bottom for a moment.
-     * Values still change, only without the slide; in OBS or a browser the page keeps its animations.
+     * Values still change, only without the slide. On a virtual display the page is drawn like any page
+     * on screen and keeps its animations.
      */
     const val CALM_CSS = "*,*::before,*::after{animation-duration:0s!important;animation-delay:0s!important;" +
       "transition-duration:0s!important;transition-delay:0s!important;will-change:auto!important;" +
