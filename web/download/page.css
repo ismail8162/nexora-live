@@ -68,6 +68,14 @@ section { padding: 84px 0; scroll-margin-top: 64px; } section + section { border
 .inst { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; gap: 16px; } .inst img { width: 82px; height: 82px; border-radius: 22px; box-shadow: 0 16px 40px rgb(255 59 81 / .4), 0 0 0 1px rgb(255 255 255 / .14); } .inst u { position: relative; display: block; width: 190px; height: 8px; border-radius: 9px; background: #2b2a38; overflow: hidden; } .inst u::after { content: ''; position: absolute; inset: 0; border-radius: 9px; background: linear-gradient(90deg, #8b74ff, #ff4d68); transform-origin: 0 0; animation: load 3.2s ease-in-out infinite; } .inst span { font-size: 13px; font-weight: 600; color: var(--text-2); }
 @keyframes load { 0% { transform: scaleX(.04); } 70%, 100% { transform: scaleX(1); } }
 
+/* guide video */
+.guide { display: grid; grid-template-columns: 1.35fr 1fr; margin-top: 20px; border: 1px solid var(--line); border-radius: 26px; overflow: hidden; background: var(--surface); }
+.guide > div { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; padding: 34px; } .guide h3 { font-size: clamp(21px, 2.4vw, 27px); line-height: 1.2; } .guide p { margin: 10px 0 20px; color: var(--text-2); }
+.gv { position: relative; display: block; aspect-ratio: 16 / 9; overflow: hidden; } .gv img { width: 100%; height: 100%; object-fit: cover; transition: transform .3s; } .gv:hover img { transform: scale(1.03); }
+.gv i { position: absolute; left: 50%; top: 50%; display: grid; place-items: center; width: 66px; height: 66px; margin: -33px 0 0 -33px; border-radius: 50%; background: #ff0033; box-shadow: 0 8px 30px rgb(0 0 0 / .55); transition: transform .3s; } .gv:hover i { transform: scale(1.1); } .gv svg { width: 30px; height: 30px; fill: #fff; }
+.btn.yt { background: #e0002d; color: #fff; } .btn.yt:hover { background: #c40027; }
+@media (max-width: 960px) { .guide { grid-template-columns: 1fr; } .guide > div { padding: 24px 20px; } }
+
 /* two big ones */
 .duo { display: grid; grid-template-columns: 1fr 1.2fr; gap: 52px; align-items: center; } .duo > * { min-width: 0; } .duo + .duo { margin-top: 84px; } .duo.flip > :first-child { order: 2; } .duo.flip { grid-template-columns: 1.2fr 1fr; } .duo h2 { font-size: clamp(25px, 3vw, 34px); } .duo p { margin-top: 14px; color: var(--text-2); }
 .list { margin: 20px 0 0; padding: 0; list-style: none; display: grid; gap: 11px; color: var(--text-2); font-size: 15px; } .list li { display: flex; gap: 10px; } .list .i { margin-top: 2px; color: var(--accent-text); }
