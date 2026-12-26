@@ -1,6 +1,9 @@
 // The page works without this file: it only adds the newest version, the moving phone picture and the hint after a tap.
 import hero from './img/hero.mp4'
 import heroSmall from './img/hero-s.mp4'
+import { revealOnScroll } from './reveal'
+
+revealOnScroll(document.body)
 
 const RELEASE = 'https://api.github.com/repos/ismail8162/nexora-live/releases/latest'
 const buttons = document.querySelectorAll<HTMLAnchorElement>('a.apk')

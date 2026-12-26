@@ -107,3 +107,9 @@ footer { border-top: 1px solid var(--line); padding: 28px 0 44px; color: var(--m
   .hs { display: none; } .grid { grid-template-columns: 1fr; } .band .w { grid-template-columns: 1fr 1fr; } .band div div { padding: 18px 6px; } .hero .btn, .last .btn { width: 100%; } .box { padding: 24px 20px; } .cuts { gap: 8px; } .cuts figure { border-radius: 14px; } .watch { right: 0; } .card { display: grid; grid-template-columns: auto 1fr; column-gap: 16px; } .card > .i { grid-row: span 2; } .card h3 { margin-top: 0; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } html { scroll-behavior: auto; } }
+
+/* parts of the page come up when scrolled into view (reveal.ts) */
+@keyframes rv { from { opacity: 0; transform: translateY(26px); } }
+[data-rv='wait'] { opacity: 0; }
+[data-rv='in'] { animation: rv .6s cubic-bezier(.2, .7, .2, 1) var(--rv, 0ms) both; }
+@media print { [data-rv='wait'] { opacity: 1; } }
